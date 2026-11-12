@@ -69,6 +69,8 @@ class StrategySimulationRequest(BaseModel):
     monte_carlo_runs: int = 1000
     slippage_factor: float = 2.0
     execution_delay_bars: int = 1
+    full_history: bool = True
+    window_bars: int = 0
 
 
 try:
@@ -3472,15 +3474,48 @@ def simulate_strategy(req: StrategySimulationRequest):
     real_data_used = False
     trade_returns = []
 
+    wb = 0 if (getattr(req, 'full_history', True) or getattr(req, 'window_bars', 0) == 0) else getattr(req, 'window_bars', 4000)
+    data_source_label = "VectorBT Sintético Calibrado"
+
     if True:
         try:
-            df = _load_asset_dataframe(folder, preferred_tf=req.timeframe, window_bars=4000)
+            df = _load_asset_dataframe(folder, preferred_tf=req.timeframe, window_bars=wb)
             close = df['close']
+            start_date_str = df.index.min().strftime('%Y-%m')
+            end_date_str = df.index.max().strftime('%Y-%m')
+            data_source_label = f"VectorBT Dukascopy Real ({start_date_str} a {end_date_str})"
 
             # Señales según algoritmo
-            if 'rsi' in req.algo_type.lower():
+            strat_u = req.strat_id.upper()
+            if 'CAP-SPX-006' in strat_u or ('spx' in req.asset.lower() and 'bollinger' in req.algo_type.lower()):
+                ema200 = close.ewm(span=200, adjust=False).mean()
+                sma20 = close.rolling(20).mean()
+                std20 = close.rolling(20).std()
+                lower_bb = sma20 - 1.2 * std20
+                entries = (close < lower_bb) & (close > ema200)
+                exits = close > sma20
+            elif 'CAP-NDX-005' in strat_u or ('ndx' in req.asset.lower() and 'bollinger' in req.algo_type.lower()):
+                ema200 = close.ewm(span=200, adjust=False).mean()
+                sma20 = close.rolling(20).mean()
+                std20 = close.rolling(20).std()
+                lower_bb = sma20 - 2.0 * std20
+                entries = (close < lower_bb) & (close > ema200)
+                exits = close > sma20
+            elif 'PROP-FX-EUR' in strat_u or ('eur' in req.asset.lower() and 'session' in req.algo_type.lower()):
+                hour = df.index.hour
+                is_session = (hour >= 7) & (hour <= 17)
+                sma24 = close.rolling(24).mean()
+                std24 = close.rolling(24).std()
+                lower_bb = sma24 - 2.0 * std24
+                delta = close.diff()
+                gain = delta.where(delta > 0, 0).rolling(14).mean()
+                loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
+                rsi14 = 100 - (100 / (1 + gain / (loss.replace(0, np.nan) + 1e-9)))
+                entries = is_session & (close < lower_bb) & (rsi14 < 35)
+                exits = close > sma24
+            elif 'rsi' in req.algo_type.lower():
                 rsi = vbt.RSI.run(close, window=2).rsi
-                ma200 = vbt.MA.run(close, window=50).ma
+                ma200 = vbt.MA.run(close, window=200).ma
                 entries = (rsi < 12) & (close > ma200)
                 exits = rsi > 70
             elif 'breakout' in req.algo_type.lower() or 'donchian' in req.algo_type.lower():
@@ -3624,7 +3659,7 @@ def simulate_strategy(req: StrategySimulationRequest):
             'max_drawdown': est_max_dd,
             'net_return_pct': est_net_return,
             'trades_count': base_trades,
-            'data_source': "VectorBT Parquet Histórico Real" if real_data_used else "VectorBT Sintético Calibrado",
+            'data_source': data_source_label if real_data_used else "VectorBT Sintético Calibrado",
             'monte_carlo': {
                 'runs': req.monte_carlo_runs,
                 'p5_worst': round(float(p5), 2),

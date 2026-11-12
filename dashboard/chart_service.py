@@ -111,8 +111,9 @@ def get_available_chart_strategies() -> List[Dict[str, str]]:
 
 def _load_asset_dataframe(asset_folder: str, preferred_tf: str = '1h', window_bars: int = 1500) -> pd.DataFrame:
     """
-    Carga velas reales desde /root/traiding-hub/data/parquet/<ASSET>/<TF>/year=*/...
-    y remuestrea dinámicamente al timeframe solicitado si no existe pre-agregado.
+    Carga velas reales históricas (Dukascopy TradFi 2016-2026 / Cripto 2021-2026)
+    desde el cache compilado o particiones Parquet en /root/traiding-hub/data/parquet/.
+    Soporta histórico completo decenal (window_bars <= 0) y remuestreo a cualquier temporalidad.
     """
     tf_norm = (preferred_tf or '1h').strip()
     tf_lower = tf_norm.lower()
@@ -124,33 +125,60 @@ def _load_asset_dataframe(asset_folder: str, preferred_tf: str = '1h', window_ba
     }
     pandas_rule = resample_map.get(tf_lower, '1h')
 
+    # 1. Verificar si existe parquet decenal pre-compilado en cache
+    for cache_dir in (LOCAL_PARQUET_CACHE, Path('/root/AlgrokQuant/data/parquet_cache')):
+        if cache_dir.exists():
+            direct_matches = sorted(cache_dir.glob(f"{asset_folder}_{tf_norm}_*.parquet"))
+            if not direct_matches:
+                direct_matches = sorted(cache_dir.glob(f"{asset_folder}_*2016_2026.parquet"))
+            if direct_matches:
+                try:
+                    df_c = pd.read_parquet(direct_matches[0])
+                    if not isinstance(df_c.index, pd.DatetimeIndex):
+                        if 'time' in df_c.columns or 'datetime' in df_c.columns or 'timestamp' in df_c.columns:
+                            tc = next(c for c in ('datetime', 'time', 'timestamp') if c in df_c.columns)
+                            df_c[tc] = pd.to_datetime(df_c[tc], utc=True)
+                            df_c = df_c.set_index(tc)
+                    if isinstance(df_c.index, pd.DatetimeIndex):
+                        df_c = df_c.sort_index()
+                        if window_bars and window_bars > 0 and len(df_c) > window_bars:
+                            return df_c.iloc[-window_bars:].copy()
+                        return df_c.copy()
+                except Exception:
+                    pass
+
     asset_root = TRAIDING_HUB_PARQUET / asset_folder
     if not asset_root.exists():
-        # Fallback cache local si existiera
-        if LOCAL_PARQUET_CACHE.exists():
-            matches = sorted(LOCAL_PARQUET_CACHE.glob(f"{asset_folder}*.parquet"))
-            if matches:
-                df = pd.read_parquet(matches[0])
-                if not isinstance(df.index, pd.DatetimeIndex):
-                    df.index = pd.to_datetime(df.index, utc=True)
-                return df.sort_index().iloc[-window_bars:].copy()
         raise FileNotFoundError(f"Directorio Parquet {asset_root} no encontrado")
 
-    # Usar 1h únicamente si está actualizado hasta 2026; de lo contrario usar 5m (siempre actualizado hasta 2026)
-    has_recent_1h = (asset_root / '1h' / 'year=2026').exists()
-    use_1h = tf_lower in ('1h', '2h', '4h', '1d', 'd') and has_recent_1h
-    source_tf_dir = asset_root / ('1h' if use_1h else ('5m' if (asset_root / '5m').exists() else '1h'))
-    if not source_tf_dir.exists():
+    # Si se pide histórico completo (window_bars <= 0) o temporalidades altas (1h, 2h, 4h, 1D),
+    # usar la partición 5m como base primaria ya que contiene el histórico decenal completo 2016-2026
+    has_5m = (asset_root / '5m').exists()
+    has_1h = (asset_root / '1h').exists()
+    need_full = (window_bars is None) or (window_bars <= 0) or (window_bars > 8000)
+
+    if has_5m and (need_full or tf_lower in ('5m', '15m', '30m', '1m') or not has_1h):
+        source_tf_dir = asset_root / '5m'
+    elif has_1h:
+        source_tf_dir = asset_root / '1h'
+    else:
         subdirs = [d for d in asset_root.iterdir() if d.is_dir()]
         if not subdirs:
             raise FileNotFoundError(f"Sin particiones de timeframe en {asset_root}")
         source_tf_dir = subdirs[0]
 
-    # Leer los años más recientes (máx 2 años en 5m ~ 150k velas; suficiente para 1500+ velas de 4h/1h/15m)
+    # Cargar particiones por año
     year_dirs = sorted(source_tf_dir.glob("year=*"), reverse=True)
     parquet_files: List[str] = []
-    max_years = 4 if use_1h else (3 if tf_lower in ('1d', 'd') else 2)
-    for yd in year_dirs[:max_years]:
+    
+    # Si se solicita histórico completo, leer todos los años (desde 2016)
+    if need_full:
+        selected_years = year_dirs
+    else:
+        max_years = 4 if source_tf_dir.name == '1h' else 2
+        selected_years = year_dirs[:max_years]
+
+    for yd in selected_years:
         direct = yd / 'data.parquet'
         if direct.exists():
             parquet_files.append(str(direct))
@@ -158,35 +186,38 @@ def _load_asset_dataframe(asset_folder: str, preferred_tf: str = '1h', window_ba
             parquet_files.extend(sorted(glob.glob(str(yd / '**/*.parquet'), recursive=True)))
 
     if not parquet_files:
-        parquet_files = sorted(glob.glob(str(source_tf_dir / '**/*.parquet'), recursive=True))[-12:]
+        parquet_files = sorted(glob.glob(str(source_tf_dir / '**/*.parquet'), recursive=True))
 
     if not parquet_files:
         raise FileNotFoundError(f"Sin ficheros parquet en {source_tf_dir}")
 
     dfs = [pd.read_parquet(fp) for fp in parquet_files]
-    has_ts_col = any(c in dfs[0].columns for c in ('timestamp', 'datetime', 'date', 'time', 'ts'))
-    raw_df = pd.concat(dfs, ignore_index=has_ts_col)
 
-    # Normalizar columna de tiempo sin caer en RangeIndex ns epoch 1970
-    ts_col_name = next((c for c in ('timestamp', 'datetime', 'date', 'time', 'ts') if c in raw_df.columns), None)
-    if ts_col_name:
-        ts_col = raw_df[ts_col_name]
-        if pd.api.types.is_numeric_dtype(ts_col):
-            med = float(ts_col.dropna().iloc[0]) if len(ts_col.dropna()) > 0 else 0.0
-            unit = 'ms' if med > 1e11 else ('s' if med > 1e8 else None)
-            raw_df['datetime'] = pd.to_datetime(ts_col, unit=unit, utc=True)
-        else:
-            raw_df['datetime'] = pd.to_datetime(ts_col, utc=True)
-        raw_df = raw_df.drop_duplicates(subset=['datetime']).sort_values('datetime').set_index('datetime')
-    elif isinstance(raw_df.index, pd.DatetimeIndex):
+    # Manejar DatetimeIndex nativo (ej. Cripto Binance/Bybit) o columna timestamp epoch ms (Dukascopy TradFi)
+    if isinstance(dfs[0].index, pd.DatetimeIndex):
+        raw_df = pd.concat(dfs)
         if raw_df.index.tz is None:
             raw_df.index = raw_df.index.tz_localize('UTC')
         raw_df = raw_df[~raw_df.index.duplicated(keep='last')].sort_index()
     else:
-        raise ValueError(f"El parquet en {source_tf_dir} no tiene columna temporal válida: {list(raw_df.columns)}")
+        has_ts_col = any(c in dfs[0].columns for c in ('timestamp', 'datetime', 'date', 'time', 'ts'))
+        raw_df = pd.concat(dfs, ignore_index=has_ts_col)
+        ts_col_name = next((c for c in ('timestamp', 'datetime', 'date', 'time', 'ts') if c in raw_df.columns), None)
+        if ts_col_name:
+            ts_col = raw_df[ts_col_name]
+            if pd.api.types.is_numeric_dtype(ts_col):
+                med = float(ts_col.dropna().iloc[0]) if len(ts_col.dropna()) > 0 else 0.0
+                unit = 'ms' if med > 1e11 else ('s' if med > 1e8 else None)
+                raw_df['datetime'] = pd.to_datetime(ts_col, unit=unit, utc=True)
+            else:
+                raw_df['datetime'] = pd.to_datetime(ts_col, utc=True)
+            raw_df = raw_df.drop_duplicates(subset=['datetime']).sort_values('datetime').set_index('datetime')
+        else:
+            raise ValueError(f"El parquet en {source_tf_dir} no tiene columna temporal válida: {list(raw_df.columns)}")
 
-    # Resample al timeframe solicitado
-    if not (use_1h and tf_lower == '1h'):
+    # Resample dinámico al timeframe solicitado
+    is_already_target = (source_tf_dir.name == '5m' and tf_lower == '5m') or (source_tf_dir.name == '1h' and tf_lower == '1h')
+    if not is_already_target:
         agg_dict = {'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last'}
         if 'volume' in raw_df.columns:
             agg_dict['volume'] = 'sum'
@@ -195,7 +226,7 @@ def _load_asset_dataframe(asset_folder: str, preferred_tf: str = '1h', window_ba
     if 'volume' not in raw_df.columns:
         raw_df['volume'] = 0.0
 
-    if len(raw_df) > window_bars:
+    if window_bars and window_bars > 0 and len(raw_df) > window_bars:
         raw_df = raw_df.iloc[-window_bars:].copy()
 
     return raw_df

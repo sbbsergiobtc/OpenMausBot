@@ -70,11 +70,30 @@ def load_market_data(asset: str, desk_mode: str = "CAPITAL_PROPIO") -> pd.DataFr
         elif (processed / "btc_usdc_1h.csv").exists():
             df = pd.read_csv(processed / "btc_usdc_1h.csv")
     elif asset_upper in ["ETH", "ETHUSDT", "ETHUSDC"]:
-        if (processed / "eth_usdc_1h.csv").exists():
+        pq_path = parquet_cache / "ETH_USDT_1h_2026_2026.parquet"
+        if pq_path.exists():
+            df = pd.read_parquet(pq_path)
+        elif (processed / "eth_usdc_1h.csv").exists():
             df = pd.read_csv(processed / "eth_usdc_1h.csv")
     elif asset_upper in ["SOL", "SOLUSDT", "SOLUSDC"]:
-        if (processed / "sol_usdc_1h.csv").exists():
+        pq_path = parquet_cache / "SOL_USDT_1h_2026_2026.parquet"
+        if pq_path.exists():
+            df = pd.read_parquet(pq_path)
+        elif (processed / "sol_usdc_1h.csv").exists():
             df = pd.read_csv(processed / "sol_usdc_1h.csv")
+    elif asset_upper in ["XAU", "XAUUSD", "GOLD", "XAU_USD"]:
+        pq_path = parquet_cache / "XAU_USD_1h_2016_2026.parquet"
+        if pq_path.exists():
+            df = pd.read_parquet(pq_path)
+
+    if df is None:
+        # Fallback dinámico a través de _load_asset_dataframe de chart_service
+        try:
+            from dashboard.chart_service import _load_asset_dataframe
+            folder = 'BTC_USDT' if 'BTC' in asset_upper else ('ETH_USDT' if 'ETH' in asset_upper else ('SOL_USDT' if 'SOL' in asset_upper else ('EUR_USD' if 'EUR' in asset_upper else ('NDX' if 'NDX' in asset_upper else ('SPX' if 'SPX' in asset_upper else asset_upper)))))
+            df = _load_asset_dataframe(folder, preferred_tf='1h', window_bars=0)
+        except Exception:
+            pass
 
     if df is None:
         raise FileNotFoundError(f"No se encontraron datos históricos para {asset}")
