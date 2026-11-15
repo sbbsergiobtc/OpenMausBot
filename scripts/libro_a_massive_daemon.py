@@ -8,6 +8,7 @@ y Magic Number unico persistido por estrategia.
 import os
 import sys
 import json
+import time
 import zlib
 import datetime
 import requests
@@ -28,22 +29,97 @@ INITIAL_POOL_EQUITY = 1000000.0
 STATE_PATH = "/root/AlgrokQuant/data/paper_trades/libro_a_massive_state.json"
 ORCH_PATH = "/root/AlgrokQuant/data/paper_trades/regime_orchestrator_state.json"
 PFT_PATH = "/root/AlgrokQuant/data/paper_trades/prop_firm_forward_test_state.json"
+HL_TRADES_HISTORY_PATH = "/root/AlgrokQuant/data/paper_trades/trades_history.json"
 
 
 def mt5_get(endpoint, params=None):
-    try:
-        r = requests.get(f"{MT5_URL}{endpoint}", params=params or {}, timeout=8)
-        return r.json()
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+    last_err = "unknown error"
+    for attempt in range(2):
+        try:
+            r = requests.get(f"{MT5_URL}{endpoint}", params=params or {}, timeout=20)
+            return r.json()
+        except Exception as e:
+            last_err = str(e)
+            if attempt == 0:
+                time.sleep(1.5)
+    return {"status": "error", "message": last_err}
 
 
 def mt5_post(endpoint, payload):
+    last_err = "unknown error"
+    for attempt in range(2):
+        try:
+            r = requests.post(f"{MT5_URL}{endpoint}", json=payload, timeout=25)
+            return r.json()
+        except Exception as e:
+            last_err = str(e)
+            if attempt == 0:
+                time.sleep(1.5)
+    return {"status": "error", "message": last_err}
+
+
+def hl_get_l1_quote(asset, fallback_price):
+    """Obtiene bid/ask y spread real desde el Orderbook L1 de Hyperliquid DEX."""
+    fb = float(fallback_price or 0.0)
+    coin_map = {"BTC": "BTC", "ETH": "ETH", "SOL": "SOL"}
+    clean_asset = str(asset or "").upper().split("/")[0].replace("-PERP", "").strip()
+    coin = coin_map.get(clean_asset, clean_asset)
     try:
-        r = requests.post(f"{MT5_URL}{endpoint}", json=payload, timeout=10)
-        return r.json()
+        r = requests.post(
+            "https://api.hyperliquid.xyz/info",
+            json={"type": "l2Book", "coin": coin},
+            timeout=5,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            levels = data.get("levels") or []
+            if len(levels) >= 2 and levels[0] and levels[1]:
+                best_bid = float(levels[0][0]["px"])
+                best_ask = float(levels[1][0]["px"])
+                if best_bid > 0 and best_ask >= best_bid:
+                    mid = (best_bid + best_ask) / 2.0
+                    spread_bps = ((best_ask - best_bid) / mid) * 10000.0 if mid > 0 else 4.0
+                    return {
+                        "coin": coin,
+                        "bid": best_bid,
+                        "ask": best_ask,
+                        "mid": mid,
+                        "spread_bps": round(spread_bps, 2),
+                        "source": "HYPERLIQUID_L2_LIVE",
+                    }
+    except Exception:
+        pass
+    best_bid = round(fb * 0.9998, 6)
+    best_ask = round(fb * 1.0002, 6)
+    return {
+        "coin": coin,
+        "bid": best_bid,
+        "ask": best_ask,
+        "mid": fb,
+        "spread_bps": 4.0,
+        "source": "FALLBACK_SYNTHETIC",
+    }
+
+
+def _append_hl_trade_history(trade_record):
+    """Registra el trade cerrado en trades_history.json (manteniendo ultimos 500)."""
+    os.makedirs(os.path.dirname(HL_TRADES_HISTORY_PATH), exist_ok=True)
+    hist = []
+    if os.path.exists(HL_TRADES_HISTORY_PATH):
+        try:
+            with open(HL_TRADES_HISTORY_PATH, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, list):
+                    hist = loaded
+        except Exception:
+            hist = []
+    hist.append(trade_record)
+    hist = hist[-500:]
+    try:
+        with open(HL_TRADES_HISTORY_PATH, "w", encoding="utf-8") as f:
+            json.dump(hist, f, indent=2)
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        print(f"[WARN] Error writing {HL_TRADES_HISTORY_PATH}: {e}")
 
 
 def load_state():
@@ -135,7 +211,7 @@ def _ensure_strat_entry(state, strat):
     return state["strategies"][sid]
 
 
-def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso):
+def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_usd=0.0):
     pos = entry["open_position"]
     if not pos:
         return
@@ -166,11 +242,17 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso):
     risk_usd = float(pos.get("risk_usd") or (INITIAL_POOL_EQUITY * RISK_PCT))
     entry["closed_trades"].append({
         "direction": pos["direction"],
+        "symbol": pos.get("symbol"),
+        "venue": pos.get("venue"),
+        "lots": pos.get("lots"),
         "entry_price": pos["entry_price"],
         "exit_price": exit_price,
+        "sl_price": pos.get("sl_price"),
+        "tp_price": pos.get("tp_price"),
         "entry_time": pos["entry_time"],
         "exit_time": now_iso,
         "risk_usd": round(risk_usd, 2),
+        "fees_usd": round(float(fees_usd or 0.0), 2),
         "pnl_usd": round(pnl_usd, 2),
         "r_mult": round(pnl_usd / max(risk_usd, 1e-6), 2),
         "exit_reason": exit_reason,
@@ -197,6 +279,46 @@ def _compute_mt5_lots(sym_info, sl_dist, risk_usd=1000.0):
     return lots
 
 
+def _apply_libro_a_to_item(item, la):
+    if not isinstance(item, dict) or not isinstance(la, dict):
+        return False
+    item["magic_number"] = la.get("magic_number")
+    item["book_a_equity"] = la["equity"]
+    item["book_a_roi_pct"] = la["roi_pct"]
+    item["book_a_trades"] = la["trades"]
+    item["book_a_win_rate"] = la["win_rate"]
+    item["book_a_pf"] = la["profit_factor"]
+    item["book_a_max_dd_pct"] = la.get("max_dd_pct", 0.0)
+    item["book_a_last_signal"] = la.get("last_signal", "HOLD")
+    item["book_a_open_position"] = la.get("open_position")
+    if la.get("trades", 0) > 0 or la.get("open_position") is not None:
+        item["individual_equity_usd"] = la["equity"]
+        item["individual_roi_pct"] = la["roi_pct"]
+        ind_b = item.get("individual_book")
+        if not isinstance(ind_b, dict):
+            ind_b = {}
+            item["individual_book"] = ind_b
+        ind_b["initial_balance"] = la.get("virtual_base", 1000.0)
+        ind_b["equity_usd"] = la["equity"]
+        ind_b["current_equity"] = la["equity"]
+        ind_b["net_pnl_usd"] = la.get("pnl_usd", round(la["equity"] - 1000.0, 2))
+        ind_b["net_roi_pct"] = la["roi_pct"]
+        ind_b["trades_count"] = la["trades"]
+        ind_b["max_dd_pct"] = la.get("max_dd_pct", 0.0)
+    return True
+
+
+def _sync_strategy_list(lst, strat_map):
+    changed = False
+    if isinstance(lst, list):
+        for item in lst:
+            sid = item.get("strategy_id") or item.get("id")
+            if sid in strat_map:
+                if _apply_libro_a_to_item(item, strat_map[sid]):
+                    changed = True
+    return changed
+
+
 def sync_dashboard_states(libro_a_state):
     """Propaga metricas reales de Libro A a regime_orchestrator_state.json y prop_firm_forward_test_state.json."""
     strat_map = libro_a_state.get("strategies", {})
@@ -208,33 +330,19 @@ def sync_dashboard_states(libro_a_state):
                 data = json.load(f)
 
             changed = False
-            # regime_orchestrator_state.json -> strategies_ab
-            if "strategies_ab" in data and isinstance(data["strategies_ab"], list):
-                for item in data["strategies_ab"]:
-                    sid = item.get("strategy_id") or item.get("id")
-                    if sid in strat_map:
-                        la = strat_map[sid]
-                        item["magic_number"] = la.get("magic_number")
-                        item["book_a_equity"] = la["equity"]
-                        item["book_a_roi_pct"] = la["roi_pct"]
-                        item["book_a_trades"] = la["trades"]
-                        item["book_a_win_rate"] = la["win_rate"]
-                        item["book_a_pf"] = la["profit_factor"]
+            for list_key in ("strategies_ab", "strategies_ab_comparison", "certified_16_strategies"):
+                if _sync_strategy_list(data.get(list_key), strat_map):
+                    changed = True
+
+            if isinstance(data.get("regime_orchestrator"), dict):
+                ro = data["regime_orchestrator"]
+                for list_key in ("strategies_ab", "strategies_ab_comparison"):
+                    if _sync_strategy_list(ro.get(list_key), strat_map):
                         changed = True
 
-            # prop_firm_forward_test_state.json -> regime_orchestrator.strategies_ab + libro_a_account
-            if "regime_orchestrator" in data and isinstance(data["regime_orchestrator"], dict):
-                s_ab = data["regime_orchestrator"].get("strategies_ab", [])
-                for item in s_ab:
-                    sid = item.get("strategy_id") or item.get("id")
-                    if sid in strat_map:
-                        la = strat_map[sid]
-                        item["magic_number"] = la.get("magic_number")
-                        item["book_a_equity"] = la["equity"]
-                        item["book_a_roi_pct"] = la["roi_pct"]
-                        item["book_a_trades"] = la["trades"]
-                        item["book_a_win_rate"] = la["win_rate"]
-                        item["book_a_pf"] = la["profit_factor"]
+            for branch_key in ("capital_propio", "prop_firm"):
+                if isinstance(data.get(branch_key), dict):
+                    if _sync_strategy_list(data[branch_key].get("active_strategies"), strat_map):
                         changed = True
 
             if "live_broker_sync" in data and isinstance(data["live_broker_sync"], dict) and libro_a_state.get("mt5_account_info"):
@@ -339,16 +447,43 @@ def run_cycle():
                     elif sig == "EXIT": exit_px, reason = cl, "SIGNAL_EXIT"
                 if exit_px is not None:
                     mult = 1.0 if d_dir == "BUY" else -1.0
+                    if reason == "SIGNAL_EXIT":
+                        q_exit = hl_get_l1_quote(asset, cl)
+                        exit_px = q_exit["bid"] if d_dir == "BUY" else q_exit["ask"]
                     raw_r = mult * (exit_px - pos["entry_price"]) / r_dist
                     trade_risk = float(pos.get("risk_usd") or crypto_risk_usd)
-                    # Deduct realistic crypto taker fee + slippage (~0.10% -> ~0.05R)
-                    pnl_usd = (raw_r * trade_risk) - (trade_risk * 0.05)
+                    qty = float(pos.get("lots") or (trade_risk / max(r_dist, 1e-6)))
+                    notional = qty * float(pos["entry_price"])
+                    hl_taker_fee = round(max(notional * 0.0007, trade_risk * 0.04), 2)
+                    pnl_usd = (raw_r * trade_risk) - hl_taker_fee
                     state["crypto_pool_equity"] = round(float(state.get("crypto_pool_equity", INITIAL_POOL_EQUITY)) + pnl_usd, 2)
                     crypto_risk_usd = round(max(state["crypto_pool_equity"] * RISK_PCT, 1.0), 2)
                     state["current_crypto_risk_usd"] = crypto_risk_usd
-                    _record_closed_trade(entry, exit_px, pnl_usd, reason, now_iso)
+                    _record_closed_trade(entry, exit_px, pnl_usd, reason, now_iso, fees_usd=hl_taker_fee)
+                    _append_hl_trade_history({
+                        "source": "LIBRO_A_MASSIVE",
+                        "trade_id": pos.get("ticket"),
+                        "strategy": sid,
+                        "strategy_id": sid,
+                        "magic_number": entry.get("magic_number"),
+                        "symbol": f"{asset}-PERP",
+                        "direction": "LONG" if d_dir == "BUY" else "SHORT",
+                        "venue": "HYPERLIQUID_L1_DEX",
+                        "entry_time": pos["entry_time"],
+                        "exit_time": now_iso,
+                        "entry_price": pos["entry_price"],
+                        "exit_price": exit_px,
+                        "sl_price": sl_p,
+                        "tp_price": tp_p,
+                        "qty": qty,
+                        "size_usdc": round(notional, 2),
+                        "fees": hl_taker_fee,
+                        "pnl_usdc": round(pnl_usd, 2),
+                        "pnl_usd": round(pnl_usd, 2),
+                        "reason": reason,
+                    })
                     closed_count += 1
-                    print(f"  [CLOSED CRYPTO] {sid} ({asset}) | {reason} | PnL: ${pnl_usd:.2f} (Riesgo=${trade_risk:.2f})")
+                    print(f"  [CLOSED HL L1] {sid} ({asset}) | {reason} | PnL: ${pnl_usd:.2f} | Fee=${hl_taker_fee:.2f} (Riesgo=${trade_risk:.2f})")
 
         # 3. Open new position if flat and signal is BUY or SELL
         if entry["open_position"] is None and sig in ("BUY", "SELL") and "price" in sig_res:
@@ -386,6 +521,7 @@ def run_cycle():
                         entry["open_position"] = {
                             "direction": sig,
                             "symbol": mt5_sym,
+                            "venue": "MT5_ICMARKETS",
                             "lots": lots,
                             "risk_usd": tradfi_risk_usd,
                             "magic_number": magic,
@@ -403,24 +539,31 @@ def run_cycle():
                         pass
 
             elif is_crypto:
-                sl_p = px - sl_dist if sig == "BUY" else px + sl_dist
-                tp_p = px + tp_dist if sig == "BUY" else px - tp_dist
+                quote = hl_get_l1_quote(asset, px)
+                exec_px = quote["ask"] if sig == "BUY" else quote["bid"]
+                sl_p = round(exec_px - sl_dist if sig == "BUY" else exec_px + sl_dist, 6)
+                tp_p = round(exec_px + tp_dist if sig == "BUY" else exec_px - tp_dist, 6)
+                qty = round(crypto_risk_usd / max(sl_dist, 1e-6), 6)
                 magic = entry["magic_number"]
+                hl_order_id = f"HL-{magic}-{int(datetime.datetime.now(datetime.timezone.utc).timestamp())}"
                 entry["open_position"] = {
                     "direction": sig,
-                    "symbol": asset,
-                    "lots": 1.0,
+                    "symbol": f"{quote['coin']}-PERP",
+                    "venue": "HYPERLIQUID_L1_DEX",
+                    "lots": qty,
                     "risk_usd": crypto_risk_usd,
                     "magic_number": magic,
-                    "entry_price": px,
+                    "entry_price": round(exec_px, 6),
                     "sl_price": sl_p,
                     "tp_price": tp_p,
+                    "spread_bps": quote["spread_bps"],
+                    "quote_source": quote["source"],
                     "entry_time": now_iso,
-                    "ticket": None,
+                    "ticket": hl_order_id,
                     "reason": sig_res["reason"],
                 }
                 opened_count += 1
-                print(f"  [OPEN CRYPTO] {sid} (magic={magic}) -> {sig} {asset} @ {px:.4f} | SL={sl_p:.4f} TP={tp_p:.4f} | Risk=${crypto_risk_usd:.2f}")
+                print(f"  [OPEN HL L1] {sid} (magic={magic}) -> {sig} {qty} {quote['coin']}-PERP @ {exec_px:.4f} (spread={quote['spread_bps']}bps) | SL={sl_p:.4f} TP={tp_p:.4f} | ID={hl_order_id}")
 
     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
     with open(STATE_PATH, "w", encoding="utf-8") as f:

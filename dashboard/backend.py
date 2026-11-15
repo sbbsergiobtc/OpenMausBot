@@ -2857,6 +2857,164 @@ def get_telemetry():
     }
 
 
+def _build_libro_a_massive_payload(mt5_summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Construye el payload consolidado del Monitor Masivo Libro A (#53149480 + Crypto L1)."""
+    la_file = BASE_DIR / 'data/paper_trades/libro_a_massive_state.json'
+    raw = {}
+    if la_file.exists():
+        try:
+            with open(la_file, 'r', encoding='utf-8') as f:
+                raw = json.load(f)
+        except Exception:
+            raw = {}
+
+    orch_meta = {}
+    orch_file = BASE_DIR / 'data/paper_trades/regime_orchestrator_state.json'
+    if orch_file.exists():
+        try:
+            with open(orch_file, 'r', encoding='utf-8') as f:
+                od = json.load(f)
+            for row in (od.get('strategies_ab_comparison') or od.get('strategies_ab') or []):
+                rsid = str(row.get('strategy_id') or row.get('id') or '').strip()
+                if rsid:
+                    orch_meta[rsid] = row
+        except Exception:
+            pass
+
+    mt5_info = (mt5_summary or {}).get('libro_a_500k') or raw.get('mt5_account_info') or {}
+    risk_pct = float(raw.get('risk_pct', 0.001) or 0.001)
+    mt5_eq = float(mt5_info.get('equity') or mt5_info.get('balance') or 1000000.0)
+    crypto_eq = float(raw.get('crypto_pool_equity', 1000000.0) or 1000000.0)
+
+    strats_dict = raw.get('strategies', {}) if isinstance(raw.get('strategies'), dict) else {}
+    strategies_list = []
+    open_positions = []
+    tradfi_count = 0
+    crypto_count = 0
+    cap_count = 0
+    prop_count = 0
+    closed_trades_count = 0
+    total_pnl_usd = 0.0
+    unique_magics = set()
+
+    for sid, st in strats_dict.items():
+        if not isinstance(st, dict):
+            continue
+        asset = str(st.get('asset') or '')
+        desk_mode = str(st.get('desk_mode') or 'CAPITAL_PROPIO')
+        is_crypto = asset.upper() in ('BTC', 'ETH', 'SOL') or 'BTC' in asset.upper() or 'ETH' in asset.upper() or 'SOL' in asset.upper()
+        venue = 'HYPERLIQUID_L1_DEX' if is_crypto else 'MT5_ICMARKETS'
+        if is_crypto:
+            crypto_count += 1
+        else:
+            tradfi_count += 1
+        dm_upper = desk_mode.upper()
+        if dm_upper.startswith('PROP') or 'PROP_FIRM' in dm_upper or 'FONDEO' in dm_upper:
+            prop_count += 1
+        else:
+            cap_count += 1
+
+        magic = st.get('magic_number')
+        if magic is not None:
+            unique_magics.add(magic)
+
+        trades_n = int(st.get('trades', 0) or 0)
+        pnl_u = float(st.get('pnl_usd', 0.0) or 0.0)
+        closed_trades_count += trades_n
+        total_pnl_usd += pnl_u
+
+        om = orch_meta.get(sid, {})
+        open_pos = st.get('open_position')
+        if isinstance(open_pos, dict):
+            pos_venue = open_pos.get('venue') or venue
+            open_positions.append({
+                'strategy_id': sid,
+                'magic_number': open_pos.get('magic_number') or magic,
+                'asset': asset,
+                'symbol': open_pos.get('symbol') or asset,
+                'venue': pos_venue,
+                'desk_mode': desk_mode,
+                'direction': open_pos.get('direction', 'BUY'),
+                'lots': float(open_pos.get('lots', 0.0) or 0.0),
+                'risk_usd': float(open_pos.get('risk_usd', 0.0) or 0.0),
+                'entry_price': float(open_pos.get('entry_price', 0.0) or 0.0),
+                'sl_price': float(open_pos.get('sl_price', 0.0) or 0.0),
+                'tp_price': float(open_pos.get('tp_price', 0.0) or 0.0),
+                'entry_time': open_pos.get('entry_time'),
+                'ticket': open_pos.get('ticket'),
+                'reason': open_pos.get('reason', ''),
+            })
+
+        strategies_list.append({
+            'strategy_id': sid,
+            'magic_number': magic,
+            'asset': asset,
+            'timeframe': st.get('timeframe', '1h'),
+            'desk_mode': desk_mode,
+            'venue': venue,
+            'is_crypto': is_crypto,
+            'family': om.get('family') or om.get('archetype') or om.get('macro_anchor') or 'QUANT',
+            'params': om.get('params') or om.get('symbolic_trigger') or '',
+            'last_signal': st.get('last_signal', 'HOLD'),
+            'last_eval_utc': st.get('last_eval_utc'),
+            'open_position': open_pos,
+            'trades': trades_n,
+            'wins': int(st.get('wins', 0) or 0),
+            'losses': int(st.get('losses', 0) or 0),
+            'win_rate': float(st.get('win_rate', 0.0) or 0.0),
+            'profit_factor': float(st.get('profit_factor', 0.0) or 0.0),
+            'max_dd_pct': float(st.get('max_dd_pct', 0.0) or 0.0),
+            'equity': float(st.get('equity', 1000.0) or 1000.0),
+            'pnl_usd': round(pnl_u, 2),
+            'roi_pct': float(st.get('roi_pct', 0.0) or 0.0),
+            'closed_trades': st.get('closed_trades', []),
+            'bt_roi_pct': float(om.get('backtest_roi_total_pct') or om.get('roi_total_pct') or om.get('roi_pct') or 0.0),
+            'bt_cagr_pct': om.get('backtest_cagr_pct') if om.get('backtest_cagr_pct') is not None else om.get('cagr_pct'),
+            'bt_pf': float(om.get('backtest_pf') or om.get('profit_factor') or 0.0),
+            'bt_wr': float(om.get('backtest_wr') or om.get('win_rate') or 0.0),
+            'bt_max_dd': float(om.get('backtest_max_dd') or om.get('max_dd_pct') or om.get('max_dd') or 0.0),
+        })
+
+    strategies_list.sort(
+        key=lambda x: (
+            0 if x['open_position'] else 1,
+            -x['trades'],
+            -x['roi_pct'],
+            x['strategy_id'],
+        )
+    )
+
+    return {
+        'account_login': str(raw.get('account_login') or '53149480'),
+        'mt5_account_info': mt5_info,
+        'risk_pct': risk_pct,
+        'crypto_pool_equity': round(crypto_eq, 2),
+        'current_tradfi_risk_usd': float(raw.get('current_tradfi_risk_usd') or round(mt5_eq * risk_pct, 2)),
+        'current_crypto_risk_usd': float(raw.get('current_crypto_risk_usd') or round(crypto_eq * risk_pct, 2)),
+        'last_run_utc': raw.get('last_run_utc'),
+        'started_at': raw.get('started_at'),
+        'summary': {
+            'total_strategies': len(strategies_list),
+            'tradfi_count': tradfi_count,
+            'crypto_count': crypto_count,
+            'capital_propio_count': cap_count,
+            'prop_firm_count': prop_count,
+            'unique_magic_numbers': len(unique_magics),
+            'open_positions_count': len(open_positions),
+            'closed_trades_count': closed_trades_count,
+            'total_pnl_usd': round(total_pnl_usd, 2),
+        },
+        'open_positions': open_positions,
+        'strategies': strategies_list,
+    }
+
+
+@app.get("/api/libro_a_massive")
+def get_libro_a_massive():
+    mt5_sum = _fetch_mt5_accounts_summary(timeout=2.0)
+    return _build_libro_a_massive_payload(mt5_sum)
+
+
 @app.get("/api/forward_state")
 def get_forward_state(refresh: bool = False):
     pf_state_file = BASE_DIR / 'data/paper_trades/prop_firm_forward_test_state.json'
@@ -2901,6 +3059,7 @@ def get_forward_state(refresh: bool = False):
         cap_acc = sum_data.get('capital_propio') or {}
         cfd_acc = sum_data.get('prop_firm_cfd') or {}
         fut_acc = sum_data.get('prop_firm_futures') or {}
+        la_acc = sum_data.get('libro_a_500k') or {}
         live_broker_sync = {
             'account': cap_acc.get('login', 53138338),
             'server': cap_acc.get('server', 'ICMarketsSC-Demo'),
@@ -2912,6 +3071,7 @@ def get_forward_state(refresh: bool = False):
             'capital_propio': cap_acc,
             'prop_firm_cfd': cfd_acc,
             'prop_firm_futures': fut_acc,
+            'libro_a_500k': la_acc,
             'prop_firm': cfd_acc,
             'open_positions_count': 0,
             'last_sync': datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
@@ -3038,6 +3198,8 @@ def get_forward_state(refresh: bool = False):
                 hl_hist = json.load(f)
                 if isinstance(hl_hist, list):
                     for ht in hl_hist:
+                        if ht.get('source') == 'LIBRO_A_MASSIVE':
+                            continue
                         ts = str(ht.get('exit_time') or ht.get('entry_time') or '')
                         p_val = float(ht.get('pnl', ht.get('pnl_usd', 0.0)))
                         if ts:
@@ -3112,7 +3274,67 @@ def get_forward_state(refresh: bool = False):
     })
 
     all_open_positions = mt5_open_positions + hl_open_positions
-    orders = pf_state.get('order_history', [])
+    orders = list(pf_state.get('order_history', []))
+
+    la_payload = _build_libro_a_massive_payload(sum_data if isinstance(sum_data, dict) else {})
+    la_by_sid = {s['strategy_id']: s for s in la_payload.get('strategies', []) if s.get('strategy_id')}
+
+    # Integrar posiciones abiertas y trades de Libro A (#53149480 + HL L1) en posiciones y eventos
+    la_orders = []
+    for lp in la_payload.get('open_positions', []):
+        p_br = 'PROP_FIRM' if 'PROP' in str(lp.get('desk_mode', '')).upper() else 'CAPITAL_PROPIO'
+        all_open_positions.append({
+            'symbol': lp.get('symbol'),
+            'strategy': lp.get('strategy_id'),
+            'magic_number': lp.get('magic_number'),
+            'branch': p_br,
+            'account_login': '53149480' if lp.get('venue') == 'MT5_ICMARKETS' else 'HL-L1-LIBRO-A',
+            'ticket': lp.get('ticket'),
+            'side': lp.get('direction', 'BUY'),
+            'lots': float(lp.get('lots', 0.0) or 0.0),
+            'risk_usd': float(lp.get('risk_usd', 0.0) or 0.0),
+            'entry_price': float(lp.get('entry_price', 0.0) or 0.0),
+            'sl_price': float(lp.get('sl_price', 0.0) or 0.0),
+            'tp_price': float(lp.get('tp_price', 0.0) or 0.0),
+            'floating_pnl': 0.0,
+            'entry_time': lp.get('entry_time', ''),
+            'venue': lp.get('venue', 'LIBRO_A'),
+        })
+        la_orders.append({
+            'timestamp': str(lp.get('entry_time') or '').replace('T', ' ')[:19] + ' UTC',
+            'symbol': lp.get('symbol'),
+            'strategy': f"{lp.get('strategy_id')} (M#{lp.get('magic_number')})",
+            'branch': p_br,
+            'action': lp.get('direction', 'BUY'),
+            'price': float(lp.get('entry_price', 0.0) or 0.0),
+            'tp': float(lp.get('tp_price', 0.0) or 0.0),
+            'sl': float(lp.get('sl_price', 0.0) or 0.0),
+            'status': 'OPEN',
+            'floating_pnl': 0.0,
+            'fee': 0.0,
+            'notes': f"Libro A 0.1% (${float(lp.get('risk_usd', 0.0)):.0f}) · {lp.get('venue')} · Magic #{lp.get('magic_number')}",
+        })
+    for l_str in la_payload.get('strategies', []):
+        lsid = l_str.get('strategy_id')
+        lmagic = l_str.get('magic_number')
+        p_br = 'PROP_FIRM' if 'PROP' in str(l_str.get('desk_mode', '')).upper() else 'CAPITAL_PROPIO'
+        for ct in l_str.get('closed_trades', [])[-5:]:
+            la_orders.append({
+                'timestamp': str(ct.get('exit_time') or ct.get('entry_time') or '').replace('T', ' ')[:19] + ' UTC',
+                'symbol': ct.get('symbol') or l_str.get('asset'),
+                'strategy': f"{lsid} (M#{lmagic})",
+                'branch': p_br,
+                'action': f"CLOSE_{ct.get('direction', 'BUY')}",
+                'price': float(ct.get('exit_price', 0.0) or 0.0),
+                'tp': float(ct.get('tp_price', 0.0) or 0.0) if ct.get('tp_price') else '-',
+                'sl': float(ct.get('sl_price', 0.0) or 0.0) if ct.get('sl_price') else '-',
+                'status': 'CLOSED',
+                'pnl': float(ct.get('pnl_usd', 0.0) or 0.0),
+                'fee': float(ct.get('fees_usd', 0.0) or 0.0),
+                'notes': f"Libro A {ct.get('exit_reason', 'CLOSE')} · Magic #{lmagic}",
+            })
+    la_orders.sort(key=lambda x: str(x.get('timestamp', '')), reverse=True)
+    orders = la_orders[:60] + orders
 
     # Cargar el estado en vivo del Orquestador de Régimen A/B/C y todas las estrategias (Titulares + Suplentes)
     orch_file = BASE_DIR / 'data/paper_trades/regime_orchestrator_state.json'
@@ -3150,9 +3372,19 @@ def get_forward_state(refresh: bool = False):
                 ind_eq = float(ind_b.get('equity_usd') if ind_b.get('equity_usd') is not None else ind_b.get('current_equity', 1000.0))
                 orc_eq = float(orc_b.get('equity_usd') if orc_b.get('equity_usd') is not None else orc_b.get('current_equity', 1000.0))
                 ql_eq = float(ql_b.get('equity_usd') if ql_b.get('equity_usd') is not None else ql_b.get('current_equity', 1000.0))
+                la_s = la_by_sid.get(sid, {})
                 item = {
                     'strategy_id': sid,
                     'id': sid,
+                    'magic_number': la_s.get('magic_number') if la_s.get('magic_number') is not None else s.get('magic_number'),
+                    'book_a_equity': la_s.get('equity', s.get('book_a_equity', 1000.0)),
+                    'book_a_roi_pct': la_s.get('roi_pct', s.get('book_a_roi_pct', 0.0)),
+                    'book_a_trades': la_s.get('trades', s.get('book_a_trades', 0)),
+                    'book_a_win_rate': la_s.get('win_rate', s.get('book_a_win_rate', 0.0)),
+                    'book_a_pf': la_s.get('profit_factor', s.get('book_a_pf', 0.0)),
+                    'book_a_max_dd_pct': la_s.get('max_dd_pct', s.get('book_a_max_dd_pct', 0.0)),
+                    'book_a_last_signal': la_s.get('last_signal', s.get('book_a_last_signal', 'HOLD')),
+                    'book_a_open_position': la_s.get('open_position', s.get('book_a_open_position')),
                     'symbol': s.get('symbol') or s.get('asset'),
                     'asset': s.get('asset') or s.get('symbol'),
                     'timeframe': s.get('timeframe') or s.get('tf') or ('5m RTH' if is_prop else '1h'),
@@ -3234,6 +3466,15 @@ def get_forward_state(refresh: bool = False):
         sid_g = st_obj.get('strategy_id')
         if sid_g in guard_map and not st_obj.get('incubation_guardian'):
             st_obj['incubation_guardian'] = guard_map[sid_g]
+        if sid_g in la_by_sid:
+            la_s = la_by_sid[sid_g]
+            if st_obj.get('magic_number') is None:
+                st_obj['magic_number'] = la_s.get('magic_number')
+            st_obj['book_a_open_position'] = la_s.get('open_position')
+            st_obj['book_a_last_signal'] = la_s.get('last_signal', 'HOLD')
+            st_obj['book_a_trades'] = la_s.get('trades', 0)
+            st_obj['book_a_roi_pct'] = la_s.get('roi_pct', 0.0)
+            st_obj['book_a_equity'] = la_s.get('equity', 1000.0)
 
     num_pf_strats = len(prop_active_strats)
     pf_agg_initial = 100000.0
@@ -3313,6 +3554,7 @@ def get_forward_state(refresh: bool = False):
             'active_strategies': cap_active_strats
         },
         'active_strategies': all_certified_strats if all_certified_strats else pf_state.get('active_strategies', []),
+        'libro_a_massive': la_payload,
         'crypto_account': crypto_state,
         'equity_curve': equity_curve,
         'live_broker_sync': live_broker_sync,
@@ -3951,18 +4193,23 @@ def get_trading_journal():
 
     # 1. Operaciones reales Hyperliquid DEX (trades_history.json)
     hl_file = BASE_DIR / "data/paper_trades/trades_history.json"
+    seen_hl_ids = set()
     if hl_file.exists():
         try:
             with open(hl_file, "r", encoding="utf-8") as f:
                 hl_raw = json.load(f)
                 if isinstance(hl_raw, list):
                     for t in hl_raw:
-                        pnl_v = float(t.get("pnl", t.get("pnl_usd", 0.0)))
-                        fee_v = float(t.get("fees", 0.0))
+                        tid = t.get("trade_id") or t.get("ticket")
+                        if tid:
+                            seen_hl_ids.add(str(tid))
+                        pnl_v = float(t.get("pnl", t.get("pnl_usd", t.get("pnl_usdc", 0.0))))
+                        fee_v = float(t.get("fees", t.get("fees_usd", 0.0)))
+                        magic_s = f" · M#{t.get('magic_number')}" if t.get("magic_number") else ""
                         entries.append({
                             "timestamp": str(t.get("exit_time") or t.get("entry_time") or "").replace("T", " ")[:19],
-                            "strategy": f"{t.get('strategy_id', 'STRAT-20261024-028')} · {t.get('symbol', 'SOL/USDC')}",
-                            "action": f"{t.get('side', 'BUY')} ({t.get('close_reason', 'HL DEX')})",
+                            "strategy": f"{t.get('strategy_id', t.get('strategy', 'STRAT-20261024-028'))}{magic_s} · {t.get('symbol', 'SOL/USDC')}",
+                            "action": f"{t.get('direction', t.get('side', 'BUY'))} ({t.get('reason', t.get('close_reason', 'HL DEX'))})",
                             "entry_p": f"{float(t.get('entry_price', 0.0)):.4f}",
                             "exit_p": f"{float(t.get('exit_price', 0.0)):.4f}",
                             "gross_pnl": f"{pnl_v + fee_v:+.2f} USDC",
@@ -3972,6 +4219,54 @@ def get_trading_journal():
                             "branch": "CAPITAL PROPIO",
                             "status": "WIN" if pnl_v >= 0 else "LOSS"
                         })
+        except Exception:
+            pass
+
+    # 1b. Operaciones Libro A Masivo (#53149480 + HL L1)
+    la_file = BASE_DIR / "data/paper_trades/libro_a_massive_state.json"
+    if la_file.exists():
+        try:
+            with open(la_file, "r", encoding="utf-8") as f:
+                la_raw = json.load(f)
+            for lsid, lst in (la_raw.get("strategies") or {}).items():
+                if not isinstance(lst, dict):
+                    continue
+                lmagic = lst.get("magic_number")
+                br_lbl = "FONDEO" if "PROP" in str(lst.get("desk_mode", "")).upper() else "CAPITAL PROPIO"
+                op = lst.get("open_position")
+                if isinstance(op, dict):
+                    entries.append({
+                        "timestamp": str(op.get("entry_time") or "").replace("T", " ")[:19],
+                        "strategy": f"{lsid} · M#{lmagic} · {op.get('symbol', lst.get('asset', ''))}",
+                        "action": f"{op.get('direction', 'BUY')} ({op.get('venue', 'LIBRO_A')})",
+                        "entry_p": f"{float(op.get('entry_price', 0.0)):.4f}",
+                        "exit_p": "-",
+                        "gross_pnl": "-",
+                        "fees": "$0.00",
+                        "net_pnl": f"Riesgo ${float(op.get('risk_usd', 1000.0)):.2f}",
+                        "net_pnl_num": 0.0,
+                        "branch": br_lbl,
+                        "status": "OPEN_LIVE"
+                    })
+                for ct in lst.get("closed_trades", []):
+                    tkt = ct.get("ticket")
+                    if tkt and str(tkt) in seen_hl_ids:
+                        continue
+                    pnl_v = float(ct.get("pnl_usd", 0.0) or 0.0)
+                    fee_v = float(ct.get("fees_usd", 0.0) or 0.0)
+                    entries.append({
+                        "timestamp": str(ct.get("exit_time") or ct.get("entry_time") or "").replace("T", " ")[:19],
+                        "strategy": f"{lsid} · M#{ct.get('magic_number') or lmagic} · {ct.get('symbol', lst.get('asset', ''))}",
+                        "action": f"{ct.get('direction', 'BUY')} ({ct.get('exit_reason', 'LIBRO_A')})",
+                        "entry_p": f"{float(ct.get('entry_price', 0.0)):.4f}",
+                        "exit_p": f"{float(ct.get('exit_price', 0.0)):.4f}",
+                        "gross_pnl": f"{pnl_v + fee_v:+.2f} USD",
+                        "fees": f"${fee_v:.2f}",
+                        "net_pnl": f"{pnl_v:+.2f} USD",
+                        "net_pnl_num": pnl_v,
+                        "branch": br_lbl,
+                        "status": "WIN" if pnl_v >= 0 else "LOSS"
+                    })
         except Exception:
             pass
 
@@ -4152,6 +4447,7 @@ def get_forward_trades(branch: Optional[str] = None):
     # 1. Cargar trades cerrados de trades_history.json (Hyperliquid DEX)
     p1 = BASE_DIR / "data/paper_trades/trades_history.json"
     raw_trades = []
+    seen_ft_ids = set()
     if p1.exists():
         try:
             with open(p1, "r", encoding="utf-8") as f:
@@ -4160,6 +4456,34 @@ def get_forward_trades(branch: Optional[str] = None):
                     t_copy = dict(t)
                     if 'branch' not in t_copy:
                         t_copy['branch'] = 'CAPITAL_PROPIO'
+                    tid = t_copy.get('trade_id') or t_copy.get('ticket')
+                    if tid:
+                        seen_ft_ids.add(str(tid))
+                    raw_trades.append(t_copy)
+        except Exception:
+            pass
+
+    # 1b. Cargar closed_trades de libro_a_massive_state.json (MT5 #53149480 + HL L1)
+    p_la = BASE_DIR / "data/paper_trades/libro_a_massive_state.json"
+    if p_la.exists():
+        try:
+            with open(p_la, "r", encoding="utf-8") as f:
+                la_raw = json.load(f)
+            for lsid, lst in (la_raw.get("strategies") or {}).items():
+                if not isinstance(lst, dict):
+                    continue
+                br_val = "PROP_FIRM" if "PROP" in str(lst.get("desk_mode", "")).upper() else "CAPITAL_PROPIO"
+                for ct in lst.get("closed_trades", []):
+                    tkt = ct.get("ticket")
+                    if tkt and str(tkt) in seen_ft_ids:
+                        continue
+                    t_copy = dict(ct)
+                    t_copy["strategy_id"] = lsid
+                    t_copy["strategy"] = lsid
+                    t_copy["asset"] = lst.get("asset") or ct.get("symbol")
+                    t_copy["symbol"] = ct.get("symbol") or lst.get("asset")
+                    t_copy["branch"] = br_val
+                    t_copy["magic_number"] = ct.get("magic_number") or lst.get("magic_number")
                     raw_trades.append(t_copy)
         except Exception:
             pass
@@ -4207,8 +4531,8 @@ def get_forward_trades(branch: Optional[str] = None):
             s_date, s_time = "2026-10-24", "15:16 UTC (17:16 ES)"
             e_date, e_time = "2026-10-24", "15:25 UTC (17:25 ES)"
 
-        pnl = float(t.get("net_pnl_usd") or t.get("net_pnl_usdc") or t.get("net_pnl") or t.get("pnl_usdc") or 0.0)
-        fees = float(t.get("fees_usd") or t.get("fees_paid_usdc") or t.get("total_fees") or t.get("fees") or 0.0)
+        pnl = float(t.get("net_pnl_usd") or t.get("net_pnl_usdc") or t.get("net_pnl") or t.get("pnl_usd") or t.get("pnl_usdc") or t.get("pnl") or 0.0)
+        fees = float(t.get("fees_usd") or t.get("total_fees") or t.get("fees") or 0.0)
         
         strat = t.get("strategy") or t.get("strategy_id") or "STRAT-010"
         sym = t.get("symbol") or t.get("asset") or ("ETH/BTC" if "eth_leg" in t else "BTC")
@@ -4235,9 +4559,10 @@ def get_forward_trades(branch: Optional[str] = None):
         reason = t.get("exit_reason") or t.get("reason") or "TIME_STOP"
 
         trades_out.append({
-            "trade_id": t.get("trade_id") or f"FT-{idx+1:03d}",
+            "trade_id": t.get("trade_id") or t.get("ticket") or f"FT-{idx+1:03d}",
             "strategy": strat,
             "strategy_id": strat,
+            "magic_number": t.get("magic_number"),
             "asset": sym,
             "symbol": sym,
             "branch": t_branch,

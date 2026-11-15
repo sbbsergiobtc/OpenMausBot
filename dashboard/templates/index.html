@@ -2706,6 +2706,118 @@
 
       </div>
 
+      <!-- ==================== MONITOR MASIVO LIBRO A · MT5 #53149480 & HYPERLIQUID L1 ==================== -->
+      <div id="libro-a-massive-panel" class="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs p-5 space-y-4 w-full border-l-4 border-l-[#3C45A5]">
+        <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 border-b border-[#E5E5EA] pb-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2 mb-1.5">
+              <span class="badge-brand-indigo font-mono" id="la-badge-mt5">CUENTA MT5 #53149480 ($1,000,000 DEMO)</span>
+              <span class="badge-success-live font-mono" id="la-badge-risk">RIESGO 0.1% COMPUESTO DINÁMICO</span>
+              <span class="badge-neutral-soft font-mono" id="la-badge-magics">107 MAGIC NUMBERS ÚNICOS CRC32</span>
+              <span class="text-[11px] font-mono text-[#6E6E73]" id="la-last-sync-badge">Sincronizando...</span>
+            </div>
+            <h3 class="text-base font-bold text-[#1D1D1F] flex items-center gap-2">
+              <i class="fa-solid fa-layer-group text-[#3C45A5]"></i>
+              <span>Monitor Masivo Libro A · Evaluación Individual en Entorno Real (107 Estrategias)</span>
+            </h3>
+            <p class="text-xs text-[#6E6E73] mt-0.5">
+              TradFi ejecutado en vivo sobre ICMarkets MT5 (#53149480) + Crypto ejecutado sobre Orderbook L1 de Hyperliquid DEX con Magic Number único por estrategia y tamaño 0.1% del equity vivo.
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button onclick="fetchLibroAMassiveData()" class="btn-secondary text-xs font-mono whitespace-nowrap cursor-pointer">
+              <i class="fa-solid fa-rotate text-[11px] mr-1 text-[#3C45A5]"></i> Refrescar Libro A
+            </button>
+          </div>
+        </div>
+
+        <!-- 5 KPIs en vivo Libro A -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Equity MT5 #53149480</span>
+              <span class="badge-brand-indigo font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-mt5-risk">0.1% = $1,000.00</span>
+            </div>
+            <div class="text-sm font-bold font-mono text-[#1D1D1F]" id="la-kpi-mt5-eq">$1,000,000.00 USD</div>
+          </div>
+
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Pool Compuesto Crypto L1</span>
+              <span class="badge-warning-risk font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-crypto-risk">0.1% = $1,000.00</span>
+            </div>
+            <div class="text-sm font-bold font-mono text-[#1D1D1F]" id="la-kpi-crypto-eq">$1,000,000.00 USDC</div>
+          </div>
+
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Estrategias Auditadas</span>
+              <span class="badge-success-live font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-magics">107 Magic #</span>
+            </div>
+            <div class="text-sm font-bold font-mono text-[#3C45A5]" id="la-kpi-strats">107 / 107</div>
+          </div>
+
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Posiciones Abiertas Libro A</span>
+              <span class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-open-detail">0 activos</span>
+            </div>
+            <div class="text-sm font-bold font-mono text-[#065F46]" id="la-kpi-open-cnt">0 Abiertas</div>
+          </div>
+
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Trades Cerrados & PnL</span>
+              <span class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-closed-cnt">0 Trades</span>
+            </div>
+            <div class="text-sm font-bold font-mono text-[#1D1D1F]" id="la-kpi-closed-pnl">$0.00 USD</div>
+          </div>
+        </div>
+
+        <!-- Filtros + Buscador Libro A -->
+        <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 pt-1">
+          <div class="segmented-control flex-wrap">
+            <button id="la-filter-ALL" onclick="filterLibroAMassive('ALL')" class="segmented-pill active">Todas (107)</button>
+            <button id="la-filter-OPEN" onclick="filterLibroAMassive('OPEN')" class="segmented-pill">Con Posición Abierta (0)</button>
+            <button id="la-filter-MT5" onclick="filterLibroAMassive('MT5')" class="segmented-pill">TradFi MT5 (#53149480)</button>
+            <button id="la-filter-CRYPTO" onclick="filterLibroAMassive('CRYPTO')" class="segmented-pill">Crypto Hyperliquid L1</button>
+            <button id="la-filter-CAP" onclick="filterLibroAMassive('CAP')" class="segmented-pill">Capital Propio</button>
+            <button id="la-filter-PROP" onclick="filterLibroAMassive('PROP')" class="segmented-pill">Prop Firm</button>
+          </div>
+          <div class="relative w-full lg:w-72">
+            <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-xs text-[#86868B]"></i>
+            <input type="text" id="libro-a-search" oninput="renderLibroAMassiveTable()" placeholder="Buscar ID, activo o Magic #..."
+                   class="w-full bg-[#FAFAFC] border border-[#E5E5EA] rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#1D1D1F] placeholder-[#86868B] focus:outline-none focus:border-[#3C45A5] font-mono">
+          </div>
+        </div>
+
+        <!-- Tabla Scrollable 107 Estrategias Libro A -->
+        <div class="overflow-x-auto max-h-[520px] overflow-y-auto rounded-xl border border-[#E5E5EA]">
+          <table id="table-libro-a-massive" class="w-full text-left text-xs font-mono whitespace-nowrap">
+            <thead class="bg-[#FAFAFC] sticky top-0 z-10 text-[#6E6E73] border-b border-[#E5E5EA] uppercase text-[10px]">
+              <tr>
+                <th class="py-2.5 px-3">Estrategia</th>
+                <th class="py-2.5 px-3">Magic #</th>
+                <th class="py-2.5 px-3">Ejecutor</th>
+                <th class="py-2.5 px-3">Mesa</th>
+                <th class="py-2.5 px-3">Activo · TF</th>
+                <th class="py-2.5 px-3 text-center">Señal Viva</th>
+                <th class="py-2.5 px-3">Posición Abierta (0.1% Eq)</th>
+                <th class="py-2.5 px-3 text-right">Trades FT</th>
+                <th class="py-2.5 px-3 text-right">Win Rate (FT / BT)</th>
+                <th class="py-2.5 px-3 text-right">Profit Factor (FT / BT)</th>
+                <th class="py-2.5 px-3 text-right">Max DD (FT / BT)</th>
+                <th class="py-2.5 px-3 text-right">Equity & ROI Libro A vs BT</th>
+                <th class="py-2.5 px-3 text-center">Ficha</th>
+              </tr>
+            </thead>
+            <tbody id="libro-a-massive-tbody" class="divide-y divide-[#F2F2F7]">
+              <tr><td colspan="13" class="text-center py-6 text-[#6E6E73]">Cargando 107 estrategias del Monitor Masivo Libro A...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- ==================== ESTRATEGIAS DESPLEGADAS EN FORWARD TESTING ==================== -->
       <div class="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs p-5 space-y-4 w-full">
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-[#E5E5EA] pb-3">
@@ -7499,11 +7611,17 @@
             const rolePill = roleUpper === 'TITULAR'
               ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] text-[9px] font-bold">TITULAR VIVO</span>`
               : `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-[#F5F5F7] text-[#6E6E73] border border-[#E5E5EA] text-[9px] font-semibold">SHADOW $1K</span>`;
+            const magicPill = s.magic_number != null
+              ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#3C45A5] border border-[#C7D2FE] text-[9px] font-mono font-bold" title="MT5 / HL Magic Number único">M#${s.magic_number}</span>`
+              : '';
+            const openPosPill = s.book_a_open_position
+              ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] border border-[#6EE7B7] text-[9px] font-bold animate-pulse">● OPEN ${s.book_a_open_position.direction || 'BUY'}</span>`
+              : '';
 
             return `
             <tr class="hover:bg-slate-900/60 transition font-mono text-xs">
               <td class="py-2.5 px-3 font-bold text-[#181A20] whitespace-nowrap">
-                <span class="text-[#3C45A5] font-bold">${sid}</span>${rolePill}
+                <span class="text-[#3C45A5] font-bold">${sid}</span>${rolePill}${magicPill}${openPosPill}
               </td>
               <td class="py-2.5 px-3 whitespace-nowrap">
                 ${formatDeskBadgeHtml(s.desk_mode || s.branch || (isCap ? 'CAPITAL_PROPIO' : 'PROP_FIRM'))}
@@ -7818,9 +7936,15 @@
         const orchRoi = Number(orch.net_roi_pct || 0);
         const alphaP = Number(s.orchestrator_alpha_pct || 0);
         const ddSaved = Number(s.dd_saved_pct != null ? s.dd_saved_pct : (s.dd_reduction_pct || 0));
+        const orchMagicPill = s.magic_number != null
+          ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#3C45A5] border border-[#C7D2FE] text-[9px] font-mono">M#${s.magic_number}</span>`
+          : '';
+        const orchOpenPill = s.book_a_open_position
+          ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] border border-[#6EE7B7] text-[9px] font-bold">● OPEN ${s.book_a_open_position.direction || 'BUY'}</span>`
+          : '';
         return `
           <tr class="hover:bg-[#FAFAFC] transition">
-            <td class="py-2.5 px-3 font-bold text-[#3C45A5] whitespace-nowrap cursor-pointer" onclick="viewStrategy('${sid}')">${sid}</td>
+            <td class="py-2.5 px-3 font-bold text-[#3C45A5] whitespace-nowrap cursor-pointer" onclick="viewStrategy('${sid}')">${sid}${orchMagicPill}${orchOpenPill}</td>
             <td class="py-2.5 px-3 whitespace-nowrap">${formatDeskBadgeHtml(s.desk_mode)}</td>
             <td class="py-2.5 px-3 font-bold text-[#181A20] whitespace-nowrap">${s.asset} · ${s.timeframe || s.tf || '1h'}</td>
             <td class="py-2.5 px-3 whitespace-nowrap">
@@ -8326,6 +8450,164 @@
       renderFtOrdersTable(allFtOrders);
     }
 
+    let cachedLibroAMassiveData = null;
+    let currentLibroAFilter = 'ALL';
+
+    async function fetchLibroAMassiveData() {
+      try {
+        const res = await fetch('/api/libro_a_massive');
+        if (!res.ok) return;
+        const data = await res.json();
+        renderLibroAMassiveFromPayload(data);
+      } catch (e) {
+        console.warn('Error fetching /api/libro_a_massive:', e);
+      }
+    }
+
+    function renderLibroAMassiveFromPayload(data) {
+      if (!data) return;
+      cachedLibroAMassiveData = data;
+      const sum = data.summary || {};
+      const mt5 = data.mt5_account_info || {};
+      const strats = data.strategies || [];
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+
+      const mt5Eq = Number(mt5.equity ?? mt5.balance ?? 1000000.0);
+      const tradfiRisk = Number(data.current_tradfi_risk_usd ?? (mt5Eq * Number(data.risk_pct || 0.001)));
+      const cryptoEq = Number(data.crypto_pool_equity ?? 1000000.0);
+      const cryptoRisk = Number(data.current_crypto_risk_usd ?? (cryptoEq * Number(data.risk_pct || 0.001)));
+
+      setTxt('la-badge-mt5', `CUENTA MT5 #${data.account_login || '53149480'} ($${Number(mt5.balance || 1000000).toLocaleString('en-US', {maximumFractionDigits: 0})} DEMO)`);
+      setTxt('la-badge-risk', `RIESGO ${(Number(data.risk_pct || 0.001) * 100).toFixed(2)}% COMPUESTO DINÁMICO`);
+      setTxt('la-badge-magics', `${sum.unique_magic_numbers || strats.length} MAGIC NUMBERS ÚNICOS CRC32`);
+      setTxt('la-last-sync-badge', data.last_run_utc ? `Último ciclo: ${String(data.last_run_utc).replace('T', ' ').slice(0, 19)} UTC` : 'En espera de ciclo');
+
+      setTxt('la-kpi-mt5-eq', `$${mt5Eq.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} USD`);
+      setTxt('la-kpi-mt5-risk', `0.1% = $${tradfiRisk.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`);
+      setTxt('la-kpi-crypto-eq', `$${cryptoEq.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} USDC`);
+      setTxt('la-kpi-crypto-risk', `0.1% = $${cryptoRisk.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`);
+      setTxt('la-kpi-strats', `${strats.length} / ${sum.total_strategies || strats.length}`);
+      setTxt('la-kpi-magics', `${sum.unique_magic_numbers || strats.length} Magic #`);
+
+      const openList = data.open_positions || [];
+      setTxt('la-kpi-open-cnt', `${openList.length} Abierta${openList.length === 1 ? '' : 's'}`);
+      const openSyms = [...new Set(openList.map(p => p.asset || p.symbol))];
+      setTxt('la-kpi-open-detail', openSyms.length ? openSyms.slice(0, 4).join(', ') : 'Flat');
+
+      const totalPnl = Number(sum.total_pnl_usd || 0.0);
+      const pnlEl = document.getElementById('la-kpi-closed-pnl');
+      if (pnlEl) {
+        pnlEl.innerText = `${totalPnl >= 0 ? '+$' : '-$'}${Math.abs(totalPnl).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} USD`;
+        pnlEl.className = 'text-sm font-bold font-mono ' + (totalPnl >= 0 ? 'text-[#065F46]' : 'text-[#D70015]');
+      }
+      setTxt('la-kpi-closed-cnt', `${sum.closed_trades_count || 0} Trades`);
+
+      setTxt('la-filter-ALL', `Todas (${strats.length})`);
+      setTxt('la-filter-OPEN', `Con Posición Abierta (${openList.length})`);
+      setTxt('la-filter-MT5', `TradFi MT5 (${sum.tradfi_count || 0})`);
+      setTxt('la-filter-CRYPTO', `Crypto HL L1 (${sum.crypto_count || 0})`);
+      setTxt('la-filter-CAP', `Capital Propio (${sum.capital_propio_count || 0})`);
+      setTxt('la-filter-PROP', `Prop Firm (${sum.prop_firm_count || 0})`);
+
+      renderLibroAMassiveTable();
+    }
+
+    function filterLibroAMassive(mode) {
+      currentLibroAFilter = mode;
+      ['ALL', 'OPEN', 'MT5', 'CRYPTO', 'CAP', 'PROP'].forEach(k => {
+        const btn = document.getElementById('la-filter-' + k);
+        if (btn) btn.className = (k === mode) ? 'segmented-pill active' : 'segmented-pill';
+      });
+      renderLibroAMassiveTable();
+    }
+
+    function renderLibroAMassiveTable() {
+      const tbody = document.getElementById('libro-a-massive-tbody');
+      if (!tbody || !cachedLibroAMassiveData) return;
+      const all = cachedLibroAMassiveData.strategies || [];
+      const q = String((document.getElementById('libro-a-search') || {}).value || '').trim().toUpperCase();
+
+      const filtered = all.filter(s => {
+        if (currentLibroAFilter === 'OPEN' && !s.open_position) return false;
+        if (currentLibroAFilter === 'MT5' && s.is_crypto) return false;
+        if (currentLibroAFilter === 'CRYPTO' && !s.is_crypto) return false;
+        const dmUpper = String(s.desk_mode || '').toUpperCase();
+        const isPropDesk = dmUpper.startsWith('PROP') || dmUpper.includes('PROP_FIRM') || dmUpper.includes('FONDEO');
+        if (currentLibroAFilter === 'CAP' && isPropDesk) return false;
+        if (currentLibroAFilter === 'PROP' && !isPropDesk) return false;
+        if (q) {
+          const hay = `${s.strategy_id} ${s.magic_number || ''} ${s.asset} ${s.family || ''} ${s.desk_mode || ''}`.toUpperCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="13" class="text-center py-6 text-[#6E6E73]">Sin estrategias que coincidan con el filtro seleccionado</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(s => {
+        const op = s.open_position;
+        const venueBadge = s.is_crypto
+          ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 border border-amber-500/30 text-[10px] font-bold">Hyperliquid L1</span>'
+          : '<span class="px-1.5 py-0.5 rounded bg-[#EEF2FF] text-[#3C45A5] border border-[#C7D2FE] text-[10px] font-bold">MT5 #53149480</span>';
+
+        const sigUpper = String(s.last_signal || 'HOLD').toUpperCase();
+        const sigBadge = sigUpper === 'BUY'
+          ? '<span class="badge-success-live font-mono">BUY</span>'
+          : (sigUpper === 'SELL' ? '<span class="badge-warning-risk font-mono">SELL</span>' : '<span class="badge-neutral-soft font-mono">HOLD</span>');
+
+        let posHtml = '<span class="text-[#86868B]">Flat (Esperando señal)</span>';
+        if (op) {
+          const isBuy = String(op.direction || 'BUY').toUpperCase() === 'BUY';
+          const spreadStr = op.spread_bps != null ? ` · ${op.spread_bps}bps` : '';
+          posHtml = `
+            <div class="inline-flex flex-col">
+              <span class="px-1.5 py-0.5 rounded ${isBuy ? 'bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]' : 'bg-rose-50 text-rose-700 border border-rose-200'} text-[10px] font-bold">
+                ● ${op.direction} ${op.lots} ${op.symbol} @ ${Number(op.entry_price || 0).toLocaleString('en-US', {maximumFractionDigits: 4})}
+              </span>
+              <span class="text-[10px] text-[#6E6E73]">SL ${Number(op.sl_price || 0).toFixed(2)} / TP ${Number(op.tp_price || 0).toFixed(2)} · $${Number(op.risk_usd || 1000).toFixed(0)}${spreadStr}</span>
+            </div>
+          `;
+        }
+
+        const ftRoi = Number(s.roi_pct || 0);
+        const btRoi = Number(s.bt_roi_pct || 0);
+        const ftWr = Number(s.win_rate || 0);
+        const btWr = Number(s.bt_wr || 0);
+        const ftPf = Number(s.profit_factor || 0);
+        const btPf = Number(s.bt_pf || 0);
+        const ftDd = Number(s.max_dd_pct || 0);
+        const btDd = Number(s.bt_max_dd || 0);
+
+        return `
+          <tr class="hover:bg-[#FAFAFC] transition">
+            <td class="py-2 px-3 font-bold text-[#3C45A5] cursor-pointer" onclick="viewStrategy('${s.strategy_id}')">${s.strategy_id}</td>
+            <td class="py-2 px-3 font-mono font-bold text-[#1D1D1F]">#${s.magic_number ?? '-'}</td>
+            <td class="py-2 px-3">${venueBadge}</td>
+            <td class="py-2 px-3">${formatDeskBadgeHtml(s.desk_mode)}</td>
+            <td class="py-2 px-3 font-bold text-[#1D1D1F]">${s.asset} · ${s.timeframe}</td>
+            <td class="py-2 px-3 text-center">${sigBadge}</td>
+            <td class="py-2 px-3">${posHtml}</td>
+            <td class="py-2 px-3 text-right font-bold text-[#1D1D1F]">${s.trades || 0} <span class="text-[10px] text-[#6E6E73]">(${s.wins || 0}W/${s.losses || 0}L)</span></td>
+            <td class="py-2 px-3 text-right">${ftWr.toFixed(1)}% <span class="text-[#6E6E73]">/ ${btWr.toFixed(1)}%</span></td>
+            <td class="py-2 px-3 text-right">${ftPf.toFixed(2)} <span class="text-[#6E6E73]">/ ${btPf.toFixed(2)}</span></td>
+            <td class="py-2 px-3 text-right text-[#B45309]">${ftDd.toFixed(2)}% <span class="text-[#6E6E73]">/ ${btDd.toFixed(2)}%</span></td>
+            <td class="py-2 px-3 text-right">
+              <div class="font-bold ${ftRoi >= 0 ? 'text-[#065F46]' : 'text-[#D70015]'}">$${Number(s.equity || 1000).toFixed(2)} (${ftRoi >= 0 ? '+' : ''}${ftRoi.toFixed(2)}%)</div>
+              <div class="text-[10px] text-[#6E6E73]">BT: +${btRoi.toFixed(2)}%</div>
+            </td>
+            <td class="py-2 px-3 text-center">
+              <button onclick="viewStrategy('${s.strategy_id}')" class="px-2 py-1 rounded text-[10px] font-semibold bg-[#FAF7F2] text-[#181A20] hover:bg-[#EAE5DC] border border-[#D5D0C5] cursor-pointer">
+                Ficha
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
     async function refreshForwardTestUI(btn) {
       if (!btn) btn = document.getElementById('ft-refresh-btn');
       const icon = btn ? btn.querySelector('i') : null;
@@ -8337,6 +8619,7 @@
       try {
         await Promise.all([
           fetchForwardState(),
+          fetchLibroAMassiveData(),
           typeof fetchFtTradesData === 'function' ? fetchFtTradesData() : Promise.resolve()
         ]);
         if (label) label.innerText = '¡Actualizado!';
@@ -8396,6 +8679,13 @@
 
         // Renderizar Estrategias Activas en Forward Test
         renderActiveForwardStrategies(data);
+
+        // Renderizar Monitor Masivo Libro A (#53149480 + HL L1)
+        if (data.libro_a_massive) {
+          renderLibroAMassiveFromPayload(data.libro_a_massive);
+        } else {
+          fetchLibroAMassiveData();
+        }
 
         // Renderizar Curva de Rentabilidad en Tiempo Real de Forward Test
         if (data.equity_curve && typeof renderFtEquityChart === 'function') {

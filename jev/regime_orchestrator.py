@@ -1123,6 +1123,15 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
         except Exception:
             pass
 
+    libro_a_file = BASE_DIR / "data/paper_trades/libro_a_massive_state.json"
+    libro_a_strats: Dict[str, Any] = {}
+    if libro_a_file.exists():
+        try:
+            with open(libro_a_file, "r", encoding="utf-8") as f:
+                libro_a_strats = json.load(f).get("strategies", {}) or {}
+        except Exception:
+            libro_a_strats = {}
+
     unified_strats, _ = _collect_unified_strategies(fw_state)
     strategy_comparisons: List[Dict[str, Any]] = []
     timeline_points = []
@@ -1185,12 +1194,28 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
 
         # 2. Para Titulares con ejecuciones reales de bróker/DEX registradas, reflejar su PnL real vivo
         real_tr_list = real_closed_by_sid.get(sid, [])
+        la_entry = libro_a_strats.get(sid, {}) if isinstance(libro_a_strats, dict) else {}
         virt_eq = float(strat.get("virtual_equity") or 1000.0)
         if sid in ("CRYPTO-BTC-001", "STRAT-20261024-028") and abs(hl_real_pnl) > 0.01 and abs(virt_eq - 1000.0) < 0.01:
             virt_eq = round(1000.0 + hl_real_pnl, 2)
         real_pnl_delta = round(virt_eq - 1000.0, 2) if abs(virt_eq - 1000.0) > 0.001 else round(sum(real_tr_list), 2)
 
-        if real_tr_list or abs(real_pnl_delta) > 0.001:
+        if la_entry.get("trades", 0) > 0:
+            eq_la = float(la_entry.get("equity", 1000.0))
+            pnl_la = float(la_entry.get("pnl_usd", round(eq_la - 1000.0, 2)))
+            roi_la = float(la_entry.get("roi_pct", 0.0))
+            dd_la = float(la_entry.get("max_dd_pct", 0.0))
+            tr_la = int(la_entry.get("trades", 0))
+            book_a = {
+                "initial_balance": float(la_entry.get("virtual_base", 1000.0)),
+                "equity_usd": eq_la,
+                "current_equity": eq_la,
+                "net_pnl_usd": pnl_la,
+                "net_roi_pct": roi_la,
+                "max_dd_pct": dd_la,
+                "trades_count": tr_la,
+            }
+        elif real_tr_list or abs(real_pnl_delta) > 0.001:
             q_mult_live = float(book_c.get("q_multiplier") or reg_info.get("lot_multiplier", 1.0) or 1.0)
             eq_a = round(1000.0 + real_pnl_delta, 2)
             eq_b = round(1000.0 + real_pnl_delta, 2) if is_active_in_orch or real_pnl_delta >= 0 else round(1000.0 + real_pnl_delta * 0.5, 2)
@@ -1235,6 +1260,15 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
             "id": sid,
             "strategy_id": sid,
             "desk_mode": desk,
+            "magic_number": la_entry.get("magic_number"),
+            "book_a_equity": la_entry.get("equity", 1000.0),
+            "book_a_roi_pct": la_entry.get("roi_pct", 0.0),
+            "book_a_trades": la_entry.get("trades", 0),
+            "book_a_win_rate": la_entry.get("win_rate", 0.0),
+            "book_a_pf": la_entry.get("profit_factor", 0.0),
+            "book_a_max_dd_pct": la_entry.get("max_dd_pct", 0.0),
+            "book_a_last_signal": la_entry.get("last_signal", "HOLD"),
+            "book_a_open_position": la_entry.get("open_position"),
             "current_regime": current_regime,
             "current_regime_label": current_regime_label,
             "current_asset_regime_label": current_regime_label,
@@ -1267,6 +1301,15 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
             "branch": "PROP_FIRM" if is_prop else "CAPITAL_PROPIO",
             "desk_mode": desk,
             "role": strat["role"],
+            "magic_number": la_entry.get("magic_number"),
+            "book_a_equity": la_entry.get("equity", 1000.0),
+            "book_a_roi_pct": la_entry.get("roi_pct", 0.0),
+            "book_a_trades": la_entry.get("trades", 0),
+            "book_a_win_rate": la_entry.get("win_rate", 0.0),
+            "book_a_pf": la_entry.get("profit_factor", 0.0),
+            "book_a_max_dd_pct": la_entry.get("max_dd_pct", 0.0),
+            "book_a_last_signal": la_entry.get("last_signal", "HOLD"),
+            "book_a_open_position": la_entry.get("open_position"),
             "virtual_balance": 1000.0,
             "virtual_equity": round(max(orch_eq, virt_eq) if abs(real_pnl_delta) > 0.001 else orch_eq, 2),
             "roi_total_pct": strat["roi_total_pct"],

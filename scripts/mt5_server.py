@@ -1,6 +1,8 @@
 import json
 import logging
 import sys
+import threading
+import time
 from bottle import Bottle, request, response, run
 import MetaTrader5 as mt5
 
@@ -9,34 +11,47 @@ logger = logging.getLogger('mt5_server')
 
 app = Bottle()
 
-import time
-
+_MT5_LOCK = threading.RLock()
 _ACCOUNTS_CACHE = {}
 _ACCOUNTS_CACHE_TIME = {}
 
-def get_cached_account(account_target, max_age_sec=120):
+
+def _cache_current_account(acc=None):
+    if acc is None:
+        acc = mt5.account_info()
+    if acc is not None:
+        acc_d = acc._asdict()
+        _ACCOUNTS_CACHE[int(acc.login)] = acc_d
+        _ACCOUNTS_CACHE_TIME[int(acc.login)] = time.time()
+        return acc_d
+    return None
+
+
+def get_cached_account(account_target, max_age_sec=300, allow_switch=True):
     now = time.time()
     cfg = get_account_cfg(account_target)
     if not cfg:
-        return None
+        return None, False
     login = int(cfg['login'])
 
-    curr = mt5.account_info()
-    if curr is not None and curr.login == login:
-        _ACCOUNTS_CACHE[login] = curr._asdict()
-        _ACCOUNTS_CACHE_TIME[login] = now
-        return _ACCOUNTS_CACHE[login]
+    with _MT5_LOCK:
+        curr = mt5.account_info()
+        if curr is not None:
+            _cache_current_account(curr)
+            if curr.login == login:
+                return _ACCOUNTS_CACHE[login], False
 
-    if login in _ACCOUNTS_CACHE and (now - _ACCOUNTS_CACHE_TIME.get(login, 0)) < max_age_sec:
-        return _ACCOUNTS_CACHE[login]
+        if login in _ACCOUNTS_CACHE and (now - _ACCOUNTS_CACHE_TIME.get(login, 0)) < max_age_sec:
+            return _ACCOUNTS_CACHE[login], False
 
-    if ensure_account(account_target):
-        acc = mt5.account_info()
-        if acc:
-            _ACCOUNTS_CACHE[login] = acc._asdict()
-            _ACCOUNTS_CACHE_TIME[login] = now
-            return _ACCOUNTS_CACHE[login]
-    return _ACCOUNTS_CACHE.get(login)
+        if not allow_switch and login in _ACCOUNTS_CACHE:
+            return _ACCOUNTS_CACHE[login], False
+
+        if allow_switch and ensure_account(account_target):
+            acc_d = _cache_current_account()
+            if acc_d is not None:
+                return acc_d, True
+        return _ACCOUNTS_CACHE.get(login), False
 
 
 def get_brokers_cfg():
@@ -76,24 +91,28 @@ def ensure_connected():
         mt5.login(int(cfg['login']), password=cfg['password'], server=cfg.get('server', 'ICMarketsSC-Demo'))
 
 def ensure_account(account_target=None):
-    ensure_connected()
-    if not account_target:
+    with _MT5_LOCK:
+        ensure_connected()
+        if not account_target:
+            return True
+        cfg = get_account_cfg(account_target)
+        if not cfg:
+            return False
+        target_login = int(cfg['login'])
+        curr = mt5.account_info()
+        if curr is not None:
+            _cache_current_account(curr)
+            if curr.login == target_login:
+                return True
+        logger.info(f"Switching MT5 active login to {target_login} ({cfg.get('desk', '')})...")
+        res = mt5.login(target_login, password=cfg['password'], server=cfg.get('server', 'ICMarketsSC-Demo'))
+        if not res:
+            err = mt5.last_error()
+            logger.error(f"Failed switching to {target_login}: {err}")
+            return False
+        _cache_current_account()
+        logger.info(f"Switched active login to {target_login} OK")
         return True
-    cfg = get_account_cfg(account_target)
-    if not cfg:
-        return False
-    target_login = int(cfg['login'])
-    curr = mt5.account_info()
-    if curr is not None and curr.login == target_login:
-        return True
-    logger.info(f"Switching MT5 active login to {target_login} ({cfg.get('desk', '')})...")
-    res = mt5.login(target_login, password=cfg['password'], server=cfg.get('server', 'ICMarketsSC-Demo'))
-    if not res:
-        err = mt5.last_error()
-        logger.error(f"Failed switching to {target_login}: {err}")
-        return False
-    logger.info(f"Switched active login to {target_login} OK")
-    return True
 
 @app.hook('before_request')
 def setup_cors():
@@ -139,31 +158,48 @@ def switch_account():
 
 @app.route('/account', method='GET')
 def get_account():
-    ensure_connected()
     target = request.query.get('account') or request.query.get('branch')
-    if target:
-        ensure_account(target)
-    acc = mt5.account_info()
-    if acc is None:
-        return {'status': 'error', 'error': mt5.last_error()}
-    return {'status': 'ok', 'account': acc._asdict()}
+    with _MT5_LOCK:
+        ensure_connected()
+        if target:
+            ok = ensure_account(target)
+            if not ok:
+                cfg = get_account_cfg(target)
+                if cfg and int(cfg['login']) in _ACCOUNTS_CACHE:
+                    return {'status': 'ok', 'cached': True, 'account': _ACCOUNTS_CACHE[int(cfg['login'])]}
+                return {'status': 'error', 'error': mt5.last_error()}
+        acc_d = _cache_current_account()
+        if acc_d is None:
+            cfg = get_account_cfg(target) if target else None
+            if cfg and int(cfg['login']) in _ACCOUNTS_CACHE:
+                return {'status': 'ok', 'cached': True, 'account': _ACCOUNTS_CACHE[int(cfg['login'])]}
+            return {'status': 'error', 'error': mt5.last_error()}
+        return {'status': 'ok', 'account': acc_d}
 
 @app.route('/accounts_summary', method='GET')
 def get_accounts_summary():
-    ensure_connected()
-    force_refresh = request.query.get('refresh', '').lower() in ['1', 'true']
-    max_age = 0 if force_refresh else 120
-    summary = {
-        'status': 'ok',
-        'capital_propio': get_cached_account('CAPITAL_PROPIO', max_age_sec=max_age),
-        'prop_firm_cfd': get_cached_account('PROP_FIRM_CFD', max_age_sec=max_age),
-        'prop_firm_futures': get_cached_account('PROP_FIRM_FUTURES', max_age_sec=max_age),
-        'libro_a_500k': get_cached_account('LIBRO_A_500K', max_age_sec=max_age),
-    }
-    summary['prop_firm'] = summary.get('prop_firm_cfd') or summary.get('prop_firm_futures')
-    curr = mt5.account_info()
-    summary['current_login'] = curr.login if curr else None
-    return summary
+    with _MT5_LOCK:
+        ensure_connected()
+        force_refresh = request.query.get('refresh', '').lower() in ['1', 'true']
+        max_age = 0 if force_refresh else 300
+        keys = [
+            ('capital_propio', 'CAPITAL_PROPIO'),
+            ('prop_firm_cfd', 'PROP_FIRM_CFD'),
+            ('prop_firm_futures', 'PROP_FIRM_FUTURES'),
+            ('libro_a_500k', 'LIBRO_A_500K'),
+        ]
+        summary = {'status': 'ok'}
+        switched_once = False
+        for out_key, tgt_key in keys:
+            allow_sw = force_refresh or (not switched_once)
+            acc_data, did_switch = get_cached_account(tgt_key, max_age_sec=max_age, allow_switch=allow_sw)
+            if did_switch:
+                switched_once = True
+            summary[out_key] = acc_data
+        summary['prop_firm'] = summary.get('prop_firm_cfd') or summary.get('prop_firm_futures')
+        curr = mt5.account_info()
+        summary['current_login'] = curr.login if curr else None
+        return summary
 
 @app.route('/symbol_info', method='GET')
 def get_symbol_info():
@@ -361,10 +397,19 @@ def get_position_history():
 
 if __name__ == '__main__':
     logger.info('Initializing MT5 connection on startup...')
-    ensure_connected()
-    acc = mt5.account_info()
-    if acc:
-        logger.info(f'MT5 initialized successfully! Account: {acc.login}, Balance: {acc.balance} {acc.currency}')
-    else:
-        logger.warning(f'MT5 initialization warning: {mt5.last_error()}')
+    with _MT5_LOCK:
+        ensure_connected()
+        acc = mt5.account_info()
+        if acc:
+            logger.info(f'MT5 initialized successfully! Account: {acc.login}, Balance: {acc.balance} {acc.currency}')
+        else:
+            logger.warning(f'MT5 initialization warning: {mt5.last_error()}')
+        logger.info('Pre-warming accounts cache (all 4 desks)...')
+        for warm_tgt in ['CAPITAL_PROPIO', 'PROP_FIRM_CFD', 'PROP_FIRM_FUTURES', 'LIBRO_A_500K']:
+            try:
+                acc_d, _ = get_cached_account(warm_tgt, max_age_sec=0, allow_switch=True)
+                if acc_d:
+                    logger.info(f"  Pre-warmed {warm_tgt} (#{acc_d.get('login')}): balance={acc_d.get('balance')}, equity={acc_d.get('equity')}")
+            except Exception as e:
+                logger.warning(f"  Pre-warm {warm_tgt} error: {e}")
     run(app, host='127.0.0.1', port=8001, quiet=False)
