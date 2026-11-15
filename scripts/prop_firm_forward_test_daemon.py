@@ -18,6 +18,7 @@ en proveedores cripto nativos (Hyperliquid DEX L1 / Binance) y NUNCA en MT5.
 import os
 import sys
 import json
+import zlib
 import time
 import datetime
 import argparse
@@ -768,6 +769,9 @@ def run_cycle():
             print(f"  [Q-LEARNING %] {branch} Balance: ${branch_balance:,.2f} | Régimen ({sub_regime_10}): {effective_mult:.2f}x | Riesgo: ${risk_usd:.2f} -> {dynamic_lots} lotes en {broker_sym} | TP={tp_price:.4f}")
 
             ticket = None
+            magic = zlib.crc32(strat_id.encode("utf-8")) & 0x7FFFFFFF
+            if magic < 1000:
+                magic += 1000
             if mt5.is_healthy():
                 live_res = mt5.open_order(
                     symbol=broker_sym,
@@ -775,6 +779,7 @@ def run_cycle():
                     volume=dynamic_lots,
                     sl=sl_price,
                     tp=tp_price,
+                    magic=magic,
                     comment=f"{strat_id} %Comp",
                     account=branch
                 )
@@ -783,6 +788,7 @@ def run_cycle():
 
             pos_container[sym] = {
                 'strategy_id': strat_id,
+                'magic_number': magic,
                 'branch': branch,
                 'firm_name': firm_name,
                 'account_stage': account_stage,

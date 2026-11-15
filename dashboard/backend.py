@@ -362,6 +362,7 @@ def get_accounts_catalog():
     cap_live = mt5_live.get('capital_propio') or mt5_sync.get('capital_propio') or {}
     cfd_live = mt5_live.get('prop_firm_cfd') or mt5_sync.get('prop_firm_cfd') or {}
     fut_live = mt5_live.get('prop_firm_futures') or mt5_sync.get('prop_firm_futures') or {}
+    la_live = mt5_live.get('libro_a_500k') or mt5_sync.get('libro_a_500k') or {}
 
     hl_state_file = BASE_DIR / 'data/paper_trades/account_state.json'
     hl_state = {}
@@ -387,6 +388,11 @@ def get_accounts_catalog():
             float(fut_live.get('balance', 50000.0)),
             float(fut_live.get('equity', 50000.0)),
             "CONECTADA (MT5)" if fut_live else "EN ESPERA BRIDGE"
+        ),
+        str(la_live.get('login', '53149480')): (
+            float(la_live.get('balance', 1000000.0)),
+            float(la_live.get('equity', 1000000.0)),
+            "CONECTADA (MT5)" if la_live else "EN ESPERA BRIDGE"
         ),
         "HL-L1-TESTNET": (
             float(hl_state.get('balance', 1000.0)),
@@ -439,6 +445,20 @@ def get_accounts_catalog():
                 "max_single_trade_profit_pct": 40.0,
                 "max_concurrent_trades": 3,
                 "status": live_map["53138343"][2]
+            },
+            {
+                "account_id": "53149480",
+                "firm_name": "ICMarkets MT5 (Libro A Forward Test)",
+                "desk_type": "LIBRO_A_FORWARD_TEST",
+                "vehicle": "CFDs / Índices / FX / Commodities (1:30)",
+                "balance": live_map["53149480"][0],
+                "equity": live_map["53149480"][1],
+                "leverage": 30,
+                "stage": "FORWARD_TEST",
+                "consistency_rule_enabled": False,
+                "max_single_trade_profit_pct": None,
+                "max_concurrent_trades": 200,
+                "status": live_map["53149480"][2]
             },
             {
                 "account_id": "HL-L1-TESTNET",

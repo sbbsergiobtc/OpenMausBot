@@ -2,7 +2,8 @@
 """
 Libro A Massive Forward Test Daemon (Cuenta MT5 #53149480 + Crypto 24/7)
 Evalua TODAS las estrategias auditadas individualmente en tiempo real
-con riesgo estandarizado de $1,000 USD por trade (1R = $1,000).
+con riesgo dinamico del 0.1% del equity vivo por trade (efecto compuesto)
+y Magic Number unico persistido por estrategia.
 """
 import os
 import sys
@@ -22,7 +23,8 @@ from jev.libro_a_evaluator import (
 
 MT5_URL = "http://127.0.0.1:8001"
 LIBRO_A_ACCOUNT = "53149480"
-RISK_USD_PER_TRADE = 1000.0  # 0.2% de 500k (o 0.1% de 1M) = $1,000 por trade
+RISK_PCT = 0.001  # 0.1% del equity vivo por trade (efecto compuesto)
+INITIAL_POOL_EQUITY = 1000000.0
 STATE_PATH = "/root/AlgrokQuant/data/paper_trades/libro_a_massive_state.json"
 ORCH_PATH = "/root/AlgrokQuant/data/paper_trades/regime_orchestrator_state.json"
 PFT_PATH = "/root/AlgrokQuant/data/paper_trades/prop_firm_forward_test_state.json"
@@ -45,26 +47,68 @@ def mt5_post(endpoint, payload):
 
 
 def load_state():
+    state = None
     if os.path.exists(STATE_PATH):
         try:
             with open(STATE_PATH, "r", encoding="utf-8") as f:
-                return json.load(f)
+                state = json.load(f)
         except Exception:
-            pass
-    return {
-        "account_login": LIBRO_A_ACCOUNT,
-        "risk_usd_per_trade": RISK_USD_PER_TRADE,
-        "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "last_run_utc": None,
-        "strategies": {},
-    }
+            state = None
+    if not isinstance(state, dict):
+        state = {
+            "account_login": LIBRO_A_ACCOUNT,
+            "risk_pct": RISK_PCT,
+            "crypto_pool_equity": INITIAL_POOL_EQUITY,
+            "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "last_run_utc": None,
+            "magic_map": {},
+            "strategies": {},
+        }
+    state.pop("risk_usd_per_trade", None)
+    state["risk_pct"] = RISK_PCT
+    if "crypto_pool_equity" not in state:
+        state["crypto_pool_equity"] = INITIAL_POOL_EQUITY
+    if "magic_map" not in state or not isinstance(state["magic_map"], dict):
+        state["magic_map"] = {}
+    if "strategies" not in state or not isinstance(state["strategies"], dict):
+        state["strategies"] = {}
+    return state
+
+
+def _assign_unique_magic(sid, state):
+    """Asigna y persiste un Magic Number determinista y sin colisiones por estrategia."""
+    magic_map = state.setdefault("magic_map", {})
+    existing = magic_map.get(sid)
+    if existing is None:
+        existing = state.get("strategies", {}).get(sid, {}).get("magic_number")
+    if isinstance(existing, int) and existing >= 1000:
+        magic_map[sid] = existing
+        return existing
+
+    used = {int(v) for k, v in magic_map.items() if k != sid and isinstance(v, (int, float))}
+    for k, v in state.get("strategies", {}).items():
+        if k != sid and isinstance(v, dict) and isinstance(v.get("magic_number"), (int, float)):
+            used.add(int(v["magic_number"]))
+
+    candidate = (zlib.crc32(sid.encode("utf-8")) & 0x7FFFFFFF)
+    if candidate < 1000:
+        candidate += 1000
+    while candidate in used:
+        candidate = (candidate + 1) & 0x7FFFFFFF
+        if candidate < 1000:
+            candidate = 1000
+
+    magic_map[sid] = candidate
+    return candidate
 
 
 def _ensure_strat_entry(state, strat):
     sid = strat["strategy_id"]
+    magic = _assign_unique_magic(sid, state)
     if sid not in state["strategies"]:
         state["strategies"][sid] = {
             "strategy_id": sid,
+            "magic_number": magic,
             "asset": strat["asset"],
             "timeframe": strat["timeframe"],
             "desk_mode": strat["desk_mode"],
@@ -86,6 +130,8 @@ def _ensure_strat_entry(state, strat):
             "last_signal": "HOLD",
             "last_eval_utc": None,
         }
+    else:
+        state["strategies"][sid]["magic_number"] = magic
     return state["strategies"][sid]
 
 
@@ -117,23 +163,26 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso):
     if dd > entry["max_dd_pct"]:
         entry["max_dd_pct"] = round(dd, 2)
 
+    risk_usd = float(pos.get("risk_usd") or (INITIAL_POOL_EQUITY * RISK_PCT))
     entry["closed_trades"].append({
         "direction": pos["direction"],
         "entry_price": pos["entry_price"],
         "exit_price": exit_price,
         "entry_time": pos["entry_time"],
         "exit_time": now_iso,
+        "risk_usd": round(risk_usd, 2),
         "pnl_usd": round(pnl_usd, 2),
-        "r_mult": round(pnl_usd / RISK_USD_PER_TRADE, 2),
+        "r_mult": round(pnl_usd / max(risk_usd, 1e-6), 2),
         "exit_reason": exit_reason,
         "ticket": pos.get("ticket"),
+        "magic_number": entry.get("magic_number"),
     })
     # Keep last 200 closed trades per strategy in state file
     entry["closed_trades"] = entry["closed_trades"][-200:]
     entry["open_position"] = None
 
 
-def _compute_mt5_lots(sym_info, sl_dist, risk_usd=RISK_USD_PER_TRADE):
+def _compute_mt5_lots(sym_info, sl_dist, risk_usd=1000.0):
     tick_size = float(sym_info.get("trade_tick_size", 0.01) or 0.01)
     tick_val = float(sym_info.get("trade_tick_value", 0.01) or 0.01)
     vol_min = float(sym_info.get("volume_min", 0.01) or 0.01)
@@ -165,6 +214,7 @@ def sync_dashboard_states(libro_a_state):
                     sid = item.get("strategy_id") or item.get("id")
                     if sid in strat_map:
                         la = strat_map[sid]
+                        item["magic_number"] = la.get("magic_number")
                         item["book_a_equity"] = la["equity"]
                         item["book_a_roi_pct"] = la["roi_pct"]
                         item["book_a_trades"] = la["trades"]
@@ -179,6 +229,7 @@ def sync_dashboard_states(libro_a_state):
                     sid = item.get("strategy_id") or item.get("id")
                     if sid in strat_map:
                         la = strat_map[sid]
+                        item["magic_number"] = la.get("magic_number")
                         item["book_a_equity"] = la["equity"]
                         item["book_a_roi_pct"] = la["roi_pct"]
                         item["book_a_trades"] = la["trades"]
@@ -213,12 +264,20 @@ def run_cycle():
 
     if mt5_online:
         state["mt5_account_info"] = mt5_acc["account"]
+        mt5_equity = float(mt5_acc["account"].get("equity") or mt5_acc["account"].get("balance") or INITIAL_POOL_EQUITY)
         pos_res = mt5_get("/positions", {"account": LIBRO_A_ACCOUNT})
         for p in pos_res.get("positions", []):
             open_tickets[int(p["ticket"])] = p
-        print(f"  [MT5 #{LIBRO_A_ACCOUNT}] Online | Balance: {mt5_acc['account'].get('balance')} | Equity: {mt5_acc['account'].get('equity')} | Open Pos: {len(open_tickets)}")
+        print(f"  [MT5 #{LIBRO_A_ACCOUNT}] Online | Balance: {mt5_acc['account'].get('balance')} | Equity: {mt5_equity} | Risk 0.1%: ${mt5_equity * RISK_PCT:,.2f} | Open Pos: {len(open_tickets)}")
     else:
+        mt5_equity = float(state.get("mt5_account_info", {}).get("equity") or INITIAL_POOL_EQUITY)
         print(f"  [MT5 #{LIBRO_A_ACCOUNT}] Offline/Unavailable: {mt5_acc.get('message')}")
+
+    tradfi_risk_usd = round(max(mt5_equity * RISK_PCT, 1.0), 2)
+    crypto_pool_equity = float(state.get("crypto_pool_equity", INITIAL_POOL_EQUITY))
+    crypto_risk_usd = round(max(crypto_pool_equity * RISK_PCT, 1.0), 2)
+    state["current_tradfi_risk_usd"] = tradfi_risk_usd
+    state["current_crypto_risk_usd"] = crypto_risk_usd
 
     data_cache = MarketDataCache()
     opened_count = 0
@@ -281,11 +340,15 @@ def run_cycle():
                 if exit_px is not None:
                     mult = 1.0 if d_dir == "BUY" else -1.0
                     raw_r = mult * (exit_px - pos["entry_price"]) / r_dist
+                    trade_risk = float(pos.get("risk_usd") or crypto_risk_usd)
                     # Deduct realistic crypto taker fee + slippage (~0.10% -> ~0.05R)
-                    pnl_usd = (raw_r * RISK_USD_PER_TRADE) - (RISK_USD_PER_TRADE * 0.05)
+                    pnl_usd = (raw_r * trade_risk) - (trade_risk * 0.05)
+                    state["crypto_pool_equity"] = round(float(state.get("crypto_pool_equity", INITIAL_POOL_EQUITY)) + pnl_usd, 2)
+                    crypto_risk_usd = round(max(state["crypto_pool_equity"] * RISK_PCT, 1.0), 2)
+                    state["current_crypto_risk_usd"] = crypto_risk_usd
                     _record_closed_trade(entry, exit_px, pnl_usd, reason, now_iso)
                     closed_count += 1
-                    print(f"  [CLOSED CRYPTO] {sid} ({asset}) | {reason} | PnL: ${pnl_usd:.2f}")
+                    print(f"  [CLOSED CRYPTO] {sid} ({asset}) | {reason} | PnL: ${pnl_usd:.2f} (Riesgo=${trade_risk:.2f})")
 
         # 3. Open new position if flat and signal is BUY or SELL
         if entry["open_position"] is None and sig in ("BUY", "SELL") and "price" in sig_res:
@@ -300,14 +363,14 @@ def run_cycle():
                 sinfo = sym_info_cache[mt5_sym]
                 if sinfo:
                     digits = int(sinfo.get("digits", 2))
-                    lots = _compute_mt5_lots(sinfo, sl_dist, RISK_USD_PER_TRADE)
+                    lots = _compute_mt5_lots(sinfo, sl_dist, tradfi_risk_usd)
                     if sig == "BUY":
                         sl_p = round(px - sl_dist, digits)
                         tp_p = round(px + tp_dist, digits)
                     else:
                         sl_p = round(px + sl_dist, digits)
                         tp_p = round(px - tp_dist, digits)
-                    magic = zlib.crc32(sid.encode()) & 0x7FFFFFFF
+                    magic = entry["magic_number"]
                     order_res = mt5_post("/order", {
                         "account": LIBRO_A_ACCOUNT,
                         "symbol": mt5_sym,
@@ -324,6 +387,8 @@ def run_cycle():
                             "direction": sig,
                             "symbol": mt5_sym,
                             "lots": lots,
+                            "risk_usd": tradfi_risk_usd,
+                            "magic_number": magic,
                             "entry_price": px,
                             "sl_price": sl_p,
                             "tp_price": tp_p,
@@ -332,7 +397,7 @@ def run_cycle():
                             "reason": sig_res["reason"],
                         }
                         opened_count += 1
-                        print(f"  [OPEN MT5] {sid} -> {sig} {lots} {mt5_sym} @ {px:.4f} | SL={sl_p} TP={tp_p} | Ticket={tkt}")
+                        print(f"  [OPEN MT5] {sid} (magic={magic}) -> {sig} {lots} {mt5_sym} @ {px:.4f} | SL={sl_p} TP={tp_p} | Risk=${tradfi_risk_usd:.2f} | Ticket={tkt}")
                     else:
                         # E.g. Market closed on weekend (retcode 10018) -> graceful skip
                         pass
@@ -340,10 +405,13 @@ def run_cycle():
             elif is_crypto:
                 sl_p = px - sl_dist if sig == "BUY" else px + sl_dist
                 tp_p = px + tp_dist if sig == "BUY" else px - tp_dist
+                magic = entry["magic_number"]
                 entry["open_position"] = {
                     "direction": sig,
                     "symbol": asset,
                     "lots": 1.0,
+                    "risk_usd": crypto_risk_usd,
+                    "magic_number": magic,
                     "entry_price": px,
                     "sl_price": sl_p,
                     "tp_price": tp_p,
@@ -352,7 +420,7 @@ def run_cycle():
                     "reason": sig_res["reason"],
                 }
                 opened_count += 1
-                print(f"  [OPEN CRYPTO] {sid} -> {sig} {asset} @ {px:.4f} | SL={sl_p:.4f} TP={tp_p:.4f}")
+                print(f"  [OPEN CRYPTO] {sid} (magic={magic}) -> {sig} {asset} @ {px:.4f} | SL={sl_p:.4f} TP={tp_p:.4f} | Risk=${crypto_risk_usd:.2f}")
 
     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
     with open(STATE_PATH, "w", encoding="utf-8") as f:
