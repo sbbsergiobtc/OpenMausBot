@@ -58,6 +58,8 @@ def get_account_cfg(account_target=None):
         return brokers.get('icmarkets_mt5_cfd_50k')
     if tgt in ['53138343', 'PROP_FIRM', 'FUTURES', 'PROP', '50000', '50K', 'PROP_FIRM_FUTURES', 'PROP_FUTURES']:
         return brokers.get('icmarkets_mt5_futures_50k')
+    if tgt in ['53149480', 'LIBRO_A', 'LIBRO_A_500K', '500000', '500K']:
+        return brokers.get('icmarkets_mt5_libro_a_500k')
     return brokers.get('icmarkets_mt5')
 
 def ensure_connected():
@@ -156,6 +158,7 @@ def get_accounts_summary():
         'capital_propio': get_cached_account('CAPITAL_PROPIO', max_age_sec=max_age),
         'prop_firm_cfd': get_cached_account('PROP_FIRM_CFD', max_age_sec=max_age),
         'prop_firm_futures': get_cached_account('PROP_FIRM_FUTURES', max_age_sec=max_age),
+        'libro_a_500k': get_cached_account('LIBRO_A_500K', max_age_sec=max_age),
     }
     summary['prop_firm'] = summary.get('prop_firm_cfd') or summary.get('prop_firm_futures')
     curr = mt5.account_info()
@@ -341,6 +344,20 @@ def close_position():
     if res.retcode != mt5.TRADE_RETCODE_DONE:
         return {'status': 'failed', 'retcode': res.retcode, 'comment': res.comment, 'result': res_dict}
     return {'status': 'ok', 'retcode': res.retcode, 'order': res.order, 'deal': res.deal, 'result': res_dict}
+
+@app.route('/position_history', method='GET')
+def get_position_history():
+    ensure_connected()
+    target = request.query.get('account') or request.query.get('branch')
+    if target:
+        ensure_account(target)
+    pos_id = request.query.get('position_id')
+    if not pos_id:
+        return {'status': 'error', 'message': 'position_id required'}
+    deals = mt5.history_deals_get(position=int(pos_id))
+    if deals is None:
+        return {'status': 'ok', 'deals': []}
+    return {'status': 'ok', 'deals': [d._asdict() for d in deals]}
 
 if __name__ == '__main__':
     logger.info('Initializing MT5 connection on startup...')
