@@ -353,6 +353,13 @@
     }
 
     /* Tablas Institucionales Limpias */
+    table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 15;
+      background-color: #FAFAFC !important;
+    }
+
     table thead tr {
       background-color: #FAFAFC !important;
       border-bottom: 1px solid var(--border-subtle) !important;
@@ -1493,6 +1500,13 @@
       background-color: #192132 !important;
       color: #F1F5F9 !important;
     }
+    html[data-theme="dark"] table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 15;
+      background-color: #141A27 !important;
+      color: #94A3B8 !important;
+    }
     html[data-theme="dark"] table thead tr {
       background-color: #141A27 !important;
       color: #94A3B8 !important;
@@ -1512,6 +1526,7 @@
     html[data-theme="dark"] table tbody tr:hover,
     html[data-theme="dark"] tbody tr:hover,
     html[data-theme="dark"] .hover\:bg-\[\#F5F5F7\]:hover,
+    html[data-theme="dark"] .hover\:bg-\[\#FAF7F2\]:hover,
     html[data-theme="dark"] .hover\:bg-slate-50:hover,
     html[data-theme="dark"] .hover\:bg-gray-50:hover {
       background-color: #232E47 !important;
@@ -2199,10 +2214,6 @@
               <span class="text-[11px] font-bold text-[#6E6E73] uppercase tracking-wider">Balance Final</span>
             </div>
             <div class="text-lg xl:text-xl font-bold font-mono text-[#1D1D1F] mt-1 truncate" id="kpi-balance">$110,821.03</div>
-            <div class="text-[11px] text-[#6E6E73] mt-1 flex items-center justify-between gap-1 font-mono">
-              <span class="truncate">Base: <strong id="kpi-init-bal" class="text-[#1D1D1F]">$100k</strong></span>
-              <span class="text-[#065F46] font-bold shrink-0 whitespace-nowrap" id="kpi-net-profit">+$10,821.03</span>
-            </div>
           </div>
 
           <!-- Profit Factor -->
@@ -2212,7 +2223,6 @@
               <span class="text-[11px] font-bold text-[#6E6E73] uppercase tracking-wider">Profit Factor</span>
             </div>
             <div class="text-lg xl:text-xl font-bold font-mono text-[#3C45A5] mt-1 truncate" id="kpi-pf">3.87</div>
-            <div class="text-[11px] text-[#6E6E73] mt-1 font-mono">Mínimo: &ge; 1.30</div>
           </div>
 
           <!-- Tasa de Acierto (WR) -->
@@ -2222,7 +2232,6 @@
               <span class="text-[11px] font-bold text-[#6E6E73] uppercase tracking-wider">Tasa Acierto (WR)</span>
             </div>
             <div class="text-lg xl:text-xl font-bold font-mono text-[#065F46] mt-1 truncate" id="kpi-wr">79.0%</div>
-            <div class="text-[11px] text-[#6E6E73] mt-1 font-mono truncate" id="kpi-trades-count">49W / 13L (62 total)</div>
           </div>
 
           <!-- Max Drawdown -->
@@ -2232,7 +2241,6 @@
               <span class="text-[11px] font-bold text-[#6E6E73] uppercase tracking-wider" id="kpi-dd-label">Max Drawdown</span>
             </div>
             <div class="text-lg xl:text-xl font-bold font-mono text-[#065F46] mt-1 truncate" id="kpi-dd">0.85%</div>
-            <div class="text-[11px] text-[#6E6E73] mt-1 font-mono" id="kpi-dd-sub">Límite Fondeo: -4.00%</div>
           </div>
 
           <!-- Sharpe Ratio -->
@@ -2242,7 +2250,6 @@
               <span class="text-[11px] font-bold text-[#6E6E73] uppercase tracking-wider">Sharpe Ratio</span>
             </div>
             <div class="text-lg xl:text-xl font-bold font-mono text-[#1D1D1F] mt-1 truncate" id="kpi-sharpe">3.93</div>
-            <div class="text-[11px] text-[#6E6E73] mt-1 font-mono">Institucional &ge; 1.50</div>
           </div>
 
           <!-- Rentabilidad Neta -->
@@ -2252,7 +2259,6 @@
               <span class="text-[11px] font-bold text-[#6E6E73] uppercase tracking-wider">Rentabilidad Neta</span>
             </div>
             <div class="text-lg xl:text-xl font-bold font-mono text-[#065F46] mt-1 truncate" id="kpi-return">+10.82%</div>
-            <div class="text-[11px] text-[#6E6E73] mt-1 font-mono">Retorno del Periodo</div>
           </div>
         </div>
 
@@ -2331,7 +2337,7 @@
           </div>
           
           <!-- KPIs Resumen de Rachas -->
-          <div data-kpi-grid="backtests-streaks-kpis" class="flex items-center gap-2 flex-wrap">
+          <div data-kpi-grid="backtests-streaks-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full lg:w-auto shrink-0">
             <div id="streak-kpi-passes-card" class="bg-[#FAFAFC] px-3.5 py-2 rounded-xl border border-[#E5E5EA] hidden">
               <div class="flex items-center gap-1.5 mb-1">
                 <i class="fa-solid fa-trophy text-[#1D1D1F] text-[10px]"></i>
@@ -2632,90 +2638,72 @@
             </div>
           </div>
 
-          <!-- Grid de 6 KPIs en Estilo Apple/Linear Unificado -->
-          <div data-kpi-grid="forward-card1-kpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          <!-- Grid de 6 KPIs (2 filas de 3 KPIs) -->
+          <div data-kpi-grid="forward-card1-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <!-- KPI 1: Balance en Vivo -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-wallet text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Balance Vivo</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-wallet text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-pf-balance-badge" class="badge-brand-indigo font-mono text-[9px] py-0.5 px-1 shrink-0">Live</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Balance Vivo</span>
               </div>
               <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-pf-balance">$--.--</div>
             </div>
 
             <!-- KPI 2: PnL Realizado -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-scale-balanced text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Realizado</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-scale-balanced text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-pf-pnl-badge" class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1 shrink-0">0.00%</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Realizado</span>
               </div>
               <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-pf-pnl">$0.00</div>
             </div>
 
             <!-- KPI 3: PnL Flotante -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-chart-line text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Flotante</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-chart-line text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-pf-floating-badge" class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1 shrink-0">0.00%</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Flotante</span>
               </div>
               <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-pf-floating-pnl">$0.00</div>
             </div>
 
             <!-- KPI 4: Riesgo Flotante (SL) -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-shield-halved text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Riesgo SL</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-shield-halved text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-pf-risk-sl-badge" class="badge-warning-risk font-mono text-[9px] py-0.5 px-1 shrink-0">0.04%</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Riesgo SL</span>
               </div>
-              <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-pf-risk-sl">$9.16</div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-pf-risk-sl">$0.00</div>
             </div>
 
             <!-- KPI 5: Max Drawdown -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-arrow-trend-down text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate" id="ft-dd-header">Max DD</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-arrow-trend-down text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span class="text-[#D70015] font-mono font-semibold text-[9px] shrink-0" id="ft-pf-dd-limit">-5.00% Max</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate" id="ft-dd-header">Max DD</span>
               </div>
-              <div class="text-xs sm:text-sm font-bold font-mono text-[#D70015] tracking-tight truncate" id="ft-pf-dd">-0.23%</div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#D70015] tracking-tight truncate" id="ft-pf-dd">0.00%</div>
             </div>
 
             <!-- KPI 6: Target / Consistencia -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-flag-checkered text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate" id="ft-target-header">Objetivo</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-flag-checkered text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-pf-target-badge" class="badge-success-live font-mono text-[9px] py-0.5 px-1 shrink-0">Fase 1</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate" id="ft-target-header">Objetivo</span>
               </div>
-              <div class="text-xs sm:text-sm font-bold font-mono text-[#065F46] tracking-tight truncate" id="ft-pf-target">+10.0%</div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#065F46] tracking-tight truncate" id="ft-pf-target">--</div>
             </div>
           </div>
 
@@ -2762,90 +2750,72 @@
             </div>
           </div>
 
-          <!-- Grid de 6 KPIs en Estilo Apple/Linear Unificado -->
-          <div data-kpi-grid="forward-card2-kpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          <!-- Grid de 6 KPIs (2 filas de 3 KPIs) -->
+          <div data-kpi-grid="forward-card2-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <!-- KPI 1: Balance en Vivo -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-wallet text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Balance Vivo</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-wallet text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-card2-balance-badge" class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1 shrink-0">0.00%</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Balance Vivo</span>
               </div>
               <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-crypto-balance">--.-- USDC</div>
             </div>
 
             <!-- KPI 2: PnL Realizado -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-scale-balanced text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Realizado</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-scale-balanced text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-card2-pnl-badge" class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1 shrink-0">0.00%</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Realizado</span>
               </div>
               <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-crypto-pnl">$0.00</div>
             </div>
 
             <!-- KPI 3: PnL Flotante -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-chart-line text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Flotante</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-chart-line text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-card2-floating-badge" class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1 shrink-0">0.00%</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Flotante</span>
               </div>
               <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-card2-floating-pnl">$0.00</div>
             </div>
 
             <!-- KPI 4: Riesgo Flotante (SL) -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-shield-halved text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Riesgo SL</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-shield-halved text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-card2-risk-sl-badge" class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1 shrink-0">0.00%</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Riesgo SL</span>
               </div>
               <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-card2-risk-sl">$0.00</div>
             </div>
 
             <!-- KPI 5: Max Drawdown -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-arrow-trend-down text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate" id="ft-card2-dd-header">Max DD</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-arrow-trend-down text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span class="text-[#D70015] font-mono font-semibold text-[9px] shrink-0" id="ft-card2-dd-limit">-3.50% Max</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate" id="ft-card2-dd-header">Max DD</span>
               </div>
               <div class="text-xs sm:text-sm font-bold font-mono text-[#065F46] tracking-tight truncate" id="ft-card2-dd">0.00%</div>
             </div>
 
             <!-- KPI 6: Target / Consistencia -->
             <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
-              <div class="flex items-center justify-between mb-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
-                    <i class="fa-solid fa-flag-checkered text-[#1D1D1F] text-[9px]"></i>
-                  </div>
-                  <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate" id="ft-card2-target-header">Objetivo</span>
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-flag-checkered text-[#1D1D1F] text-[9px]"></i>
                 </div>
-                <span id="ft-card2-target-badge" class="badge-success-live font-mono text-[9px] py-0.5 px-1 shrink-0">Fase 1</span>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate" id="ft-card2-target-header">Objetivo</span>
               </div>
-              <div class="text-xs sm:text-sm font-bold font-mono text-[#065F46] tracking-tight truncate" id="ft-card2-target">+10.0%</div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#065F46] tracking-tight truncate" id="ft-card2-target">--</div>
             </div>
           </div>
 
@@ -2904,42 +2874,27 @@
         <!-- 5 KPIs en vivo Libro A -->
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Equity MT5 #53149480</span>
-              <span class="badge-brand-indigo font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-mt5-risk">0.1% = $1,000.00</span>
-            </div>
-            <div class="text-sm font-bold font-mono text-[#1D1D1F]" id="la-kpi-mt5-eq">$1,000,000.00 USD</div>
+            <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] block">Equity MT5 #53149480</span>
+            <div class="text-sm font-bold font-mono text-[#1D1D1F]" id="la-kpi-mt5-eq">$--.-- USD</div>
           </div>
 
           <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Pool Compuesto Crypto L1</span>
-              <span class="badge-warning-risk font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-crypto-risk">0.1% = $1,000.00</span>
-            </div>
-            <div class="text-sm font-bold font-mono text-[#1D1D1F]" id="la-kpi-crypto-eq">$1,000,000.00 USDC</div>
+            <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] block">Pool Compuesto Crypto L1</span>
+            <div class="text-sm font-bold font-mono text-[#1D1D1F]" id="la-kpi-crypto-eq">$--.-- USDC</div>
           </div>
 
           <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Estrategias Auditadas</span>
-              <span class="badge-success-live font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-magics">107 Magic #</span>
-            </div>
-            <div class="text-sm font-bold font-mono text-[#3C45A5]" id="la-kpi-strats">107 / 107</div>
+            <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] block">Estrategias Auditadas</span>
+            <div class="text-sm font-bold font-mono text-[#3C45A5]" id="la-kpi-strats">-- / --</div>
           </div>
 
           <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Posiciones Abiertas Libro A</span>
-              <span class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-open-detail">0 activos</span>
-            </div>
+            <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] block">Posiciones Abiertas Libro A</span>
             <div class="text-sm font-bold font-mono text-[#065F46]" id="la-kpi-open-cnt">0 Abiertas</div>
           </div>
 
           <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73]">Trades Cerrados & PnL</span>
-              <span class="badge-neutral-soft font-mono text-[9px] py-0.5 px-1.5" id="la-kpi-closed-cnt">0 Trades</span>
-            </div>
+            <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] block">Trades Cerrados & PnL</span>
             <div class="text-sm font-bold font-mono text-[#1D1D1F]" id="la-kpi-closed-pnl">$0.00 USD</div>
           </div>
         </div>
@@ -6009,7 +5964,7 @@
               )) : ''}
             </div>
           </td>
-          <td class="py-2.5 px-3 text-right text-cyan-300 font-bold">$${Number(t.running_balance).toLocaleString('es-ES', {minimumFractionDigits: 2})}</td>
+          <td class="py-2.5 px-3 text-right ${Number(t.running_balance) >= 0 ? 'text-[#065F46]' : 'text-[#D70015]'} font-bold">$${Number(t.running_balance).toLocaleString('es-ES', {minimumFractionDigits: 2})}</td>
           <td class="py-2.5 px-3 text-slate-400">
             <div class="font-mono text-white">${esStartDate || ''}</div>
             <div class="text-[11px] text-slate-500 font-mono">${t.start_time || ''}</div>
@@ -6249,7 +6204,7 @@
               ${isWin ? '+' : ''}$${netPnl.toFixed(2)}
             </span>
           </td>
-          <td class="py-2.5 px-3 text-right text-cyan-300 font-bold">$${runBal.toLocaleString('es-ES', {minimumFractionDigits: 2})}</td>
+          <td class="py-2.5 px-3 text-right ${runBal >= 0 ? 'text-[#065F46]' : 'text-[#D70015]'} font-bold">$${runBal.toLocaleString('es-ES', {minimumFractionDigits: 2})}</td>
           <td class="py-2.5 px-3 text-slate-400">
             <div class="font-mono text-white">${esStartDate || ''}</div>
             <div class="text-[11px] text-slate-500 font-mono">${t.start_time || ''}</div>
