@@ -188,8 +188,8 @@ def _ensure_strat_entry(state, strat):
             "asset": strat["asset"],
             "timeframe": strat["timeframe"],
             "desk_mode": strat["desk_mode"],
-            "virtual_base": 1000.0,
-            "equity": 1000.0,
+            "virtual_base": INITIAL_POOL_EQUITY,
+            "equity": INITIAL_POOL_EQUITY,
             "pnl_usd": 0.0,
             "roi_pct": 0.0,
             "trades": 0,
@@ -199,7 +199,7 @@ def _ensure_strat_entry(state, strat):
             "gross_win": 0.0,
             "gross_loss": 0.0,
             "profit_factor": 0.0,
-            "peak_equity": 1000.0,
+            "peak_equity": INITIAL_POOL_EQUITY,
             "max_dd_pct": 0.0,
             "open_position": None,
             "closed_trades": [],
@@ -298,10 +298,10 @@ def _apply_libro_a_to_item(item, la):
         if not isinstance(ind_b, dict):
             ind_b = {}
             item["individual_book"] = ind_b
-        ind_b["initial_balance"] = la.get("virtual_base", 1000.0)
+        ind_b["initial_balance"] = la.get("virtual_base", INITIAL_POOL_EQUITY)
         ind_b["equity_usd"] = la["equity"]
         ind_b["current_equity"] = la["equity"]
-        ind_b["net_pnl_usd"] = la.get("pnl_usd", round(la["equity"] - 1000.0, 2))
+        ind_b["net_pnl_usd"] = la.get("pnl_usd", round(la["equity"] - la.get("virtual_base", INITIAL_POOL_EQUITY), 2))
         ind_b["net_roi_pct"] = la["roi_pct"]
         ind_b["trades_count"] = la["trades"]
         ind_b["max_dd_pct"] = la.get("max_dd_pct", 0.0)

@@ -2964,7 +2964,7 @@ def _build_libro_a_massive_payload(mt5_summary: Optional[Dict[str, Any]] = None)
             'win_rate': float(st.get('win_rate', 0.0) or 0.0),
             'profit_factor': float(st.get('profit_factor', 0.0) or 0.0),
             'max_dd_pct': float(st.get('max_dd_pct', 0.0) or 0.0),
-            'equity': float(st.get('equity', 1000.0) or 1000.0),
+            'equity': float(st.get('equity', 1000000.0) or 1000000.0),
             'pnl_usd': round(pnl_u, 2),
             'roi_pct': float(st.get('roi_pct', 0.0) or 0.0),
             'closed_trades': st.get('closed_trades', []),
@@ -3279,10 +3279,14 @@ def get_forward_state(refresh: bool = False):
     la_payload = _build_libro_a_massive_payload(sum_data if isinstance(sum_data, dict) else {})
     la_by_sid = {s['strategy_id']: s for s in la_payload.get('strategies', []) if s.get('strategy_id')}
 
+    def _resolve_la_branch(dm_val: Any) -> str:
+        dm_u = str(dm_val or '').upper()
+        return 'PROP_FIRM' if (dm_u.startswith('PROP') or 'PROP_FIRM' in dm_u or 'FONDEO' in dm_u) else 'CAPITAL_PROPIO'
+
     # Integrar posiciones abiertas y trades de Libro A (#53149480 + HL L1) en posiciones y eventos
     la_orders = []
     for lp in la_payload.get('open_positions', []):
-        p_br = 'PROP_FIRM' if 'PROP' in str(lp.get('desk_mode', '')).upper() else 'CAPITAL_PROPIO'
+        p_br = _resolve_la_branch(lp.get('desk_mode'))
         all_open_positions.append({
             'symbol': lp.get('symbol'),
             'strategy': lp.get('strategy_id'),
@@ -3317,7 +3321,7 @@ def get_forward_state(refresh: bool = False):
     for l_str in la_payload.get('strategies', []):
         lsid = l_str.get('strategy_id')
         lmagic = l_str.get('magic_number')
-        p_br = 'PROP_FIRM' if 'PROP' in str(l_str.get('desk_mode', '')).upper() else 'CAPITAL_PROPIO'
+        p_br = _resolve_la_branch(l_str.get('desk_mode'))
         for ct in l_str.get('closed_trades', [])[-5:]:
             la_orders.append({
                 'timestamp': str(ct.get('exit_time') or ct.get('entry_time') or '').replace('T', ' ')[:19] + ' UTC',
@@ -3377,7 +3381,7 @@ def get_forward_state(refresh: bool = False):
                     'strategy_id': sid,
                     'id': sid,
                     'magic_number': la_s.get('magic_number') if la_s.get('magic_number') is not None else s.get('magic_number'),
-                    'book_a_equity': la_s.get('equity', s.get('book_a_equity', 1000.0)),
+                    'book_a_equity': la_s.get('equity', s.get('book_a_equity', 1000000.0)),
                     'book_a_roi_pct': la_s.get('roi_pct', s.get('book_a_roi_pct', 0.0)),
                     'book_a_trades': la_s.get('trades', s.get('book_a_trades', 0)),
                     'book_a_win_rate': la_s.get('win_rate', s.get('book_a_win_rate', 0.0)),

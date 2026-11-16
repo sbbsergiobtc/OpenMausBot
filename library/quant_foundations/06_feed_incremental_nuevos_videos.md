@@ -96,3 +96,107 @@
 
 ---
 
+## Sincronización Incremental · `2026-11-15 20:30:40 UTC`
+
+### [120] The math to retire before 50 with algorithmic trading
+- **Video ID:** `ciwmsIBk6Qw` · **Fecha Publicación:** `2026-11-13T09:00:20-08:00` · **URL:** https://www.youtube.com/watch?v=ciwmsIBk6Qw
+- **Relevancia Cuantitativa:** `HIGH_QUANT_VALUE` (29 impactos técnicos · 3068 palabras transcritas)
+- **Módulos Impactados:** `05_gestion_riesgo_carteras`, `01_arquitectura_sistemas`, `02_estadistica_y_metricas`
+
+- **Extractos Técnicos y Reglas Detectadas:**
+  - *Para quienes buscan independencia antes de los 60, entender el impacto del drawdown en tu capital es más crítico que observar solo la rentabilidad media.*
+  - *06:24 Fase 2: por qué el drawdown pesa más que la rentabilidad media en tu retiro*
+  - *La regla clásica del 4% que sale de estudio sobre carteras de acciones y bonos a 30 años dice que puede retirar un 4%.*
+  - *Y para 40 años la tasa prudente baja al 3,5%.*
+  - *A un 2,5% anual, tus 36,000 € de hoy serán 52,000 € dentro de 15 años.*
+  - *Si en vez de un 3,5 o un 4% tu capital trabaja con una rentabilidad neta sostenible del 6%, necesitas 600,000.*
+  - *Pasar del 4 al 8% divide por 2 el capital que necesitas.*
+  - *Si tu cartera cae un 10%, necesitas subir un 11 para volver al punto de partida.*
+
+---
+
+### [121] I Created a Losing Bot and Turned It Into a Winner in 5 Minutes With AI (StratOS 2.0, No Coding)
+- **Video ID:** `XTn_GoLGWhM` · **Fecha Publicación:** `2026-11-10T09:00:06-08:00` · **URL:** https://www.youtube.com/watch?v=XTn_GoLGWhM
+- **Relevancia Cuantitativa:** `HIGH_QUANT_VALUE` (75 impactos técnicos · 3850 palabras transcritas)
+- **Módulos Impactados:** `01_arquitectura_sistemas`, `05_gestion_riesgo_carteras`, `04_ia_y_machine_learning`
+
+- **Extractos Técnicos y Reglas Detectadas:**
+  - *14:14 Paso 3: primer backtest −37 % → Optimización Auto-Pro +15 % en 5 minutos*
+  - *El primer back test pierde un 37% y en menos de 5 minutos lo convierto en un bot ganador y la compilo para Metatrader 5.*
+  - *Si el ADX no supera 20, el mercado está dormido y no entramos.*
+  - *Bueno, nefasto pierde un 37% de la cuenta en 6 años de back test.*
+  - *Vemos que la curva tiene cierta similitud, pero ya ha pasado de un -37% a ganar un + 15%.*
+  - *Una, un +s 15% en 6 años en un solo mercado es un bot que ya no pierde, pero no un bot que se pueda llevar a Real Mañana ni muchísimo menos.*
+  - *La optimización AutoPro te da wall for para que el seta solo de muestra, pero el trabajo de probarlo en varios mercado y medir si todos tus bots pierden a la vez o no, para eso está correlación lab.*
+
+---
+
+### [042] How I went from 0 to managing 7 figures with quantitative trading in 2026
+- **Video ID:** `AE97b1e18Qc` · **Fecha Publicación:** `2026-07-18T01:14:21-07:00` · **URL:** https://www.youtube.com/watch?v=AE97b1e18Qc
+- **Relevancia Cuantitativa:** `MEDIUM_QUANT_VALUE` (20 impactos técnicos · 2535 palabras transcritas)
+- **Módulos Impactados:** `04_ia_y_machine_learning`, `01_arquitectura_sistemas`, `05_gestion_riesgo_carteras`
+
+- **Extractos Técnicos y Reglas Detectadas:**
+  - *El trading ya es algorítmico 100%, es cuantitativo.*
+
+---
+
+### [043] The 6 components of a profitable bot (and why you fail without them)
+- **Video ID:** `pmRwQqsuzaM` · **Fecha Publicación:** `2026-07-16T09:00:14-07:00` · **URL:** https://www.youtube.com/watch?v=pmRwQqsuzaM
+- **Relevancia Cuantitativa:** `HIGH_QUANT_VALUE` (113 impactos técnicos · 8061 palabras transcritas)
+- **Módulos Impactados:** `04_ia_y_machine_learning`, `01_arquitectura_sistemas`, `05_gestion_riesgo_carteras`
+
+- **Extractos Técnicos y Reglas Detectadas:**
+  - *De hecho, los vídeos con la etiqueta cloud o chat GPT seguidos de un más 500% de rentabilidad con dos clics son virales en redes sociales, pero la realidad es otra muy diferente y seguramente tú ya lo sepas.*
+  - *El trabajo del trader cuantitativo rentable no es adivinar la dirección de la siguiente vela, es calcular probabilidades sobre datos, aceptar que no existe el 100% y construir sistemas que sigan teniendo sentido, aunque una parte de las predicciones fallen.*
+  - *Hasta el 95% de las gestoras de fondo de instituciones perdieron dinero en ese año, en el 2020.*
+  - *Puede detectar anomalías de volatilidad que suceden entre muchos casos cuando, por ejemplo, el ATR se dispara varias veces por encima de lo normal y puede detectar anomalías de spread cuando el coste implícito de operar se ensancha muchísimo y revela que algo raro está ocurriendo y mejor quedarse fuera.*
+  - *Sí, por supuesto que le puedes pedir un 95% de confianza o más sobre 100 para quedarte solo con lo mejor de lo mejor, pero entonces quizá el sistema opere una vez al mes o una vez al año.*
+  - *Para modelos de redes neuronales suelen requirbrales más altos, alrededor del 65%.*
+  - *Modelos de aprendizaje por refuerzo pueden trabajar bien desde el 50% de umbral.*
+  - *Y ensambles de votación pueden ser válidos, por ejemplo, desde el 55%.*
+
+---
+
+### [044] Goodbye Coding! Create Professional Trading Bots with AI
+- **Video ID:** `mOibRdNtSso` · **Fecha Publicación:** `2026-07-14T09:00:36-07:00` · **URL:** https://www.youtube.com/watch?v=mOibRdNtSso
+- **Relevancia Cuantitativa:** `HIGH_QUANT_VALUE` (98 impactos técnicos · 5547 palabras transcritas)
+- **Módulos Impactados:** `01_arquitectura_sistemas`, `04_ia_y_machine_learning`, `05_gestion_riesgo_carteras`
+
+- **Extractos Técnicos y Reglas Detectadas:**
+  - *Según Traders Union, los bots de trading legítimos rondan tasas de acierto de entre el 50 y el 70%.*
+  - *Suena bien, pero una tasa de acierto elevada, una tasa del 70% puede ser ruinoso si cuando pierdes pierdes el doble de lo que ganas.*
+  - *Igualmente, como sucede con todo lo que hacemos en estrato, todo es editable, todo es 100% editable y controlable.*
+  - *Se procesa al 100% en tu navegador, es decir, los datos no salen de tu ordenador.*
+  - *Aquí tenemos un bot con un profit factor de 7.2, dry de 0.2, win rate del 92.1 y un número de trade de 38 trades.*
+  - *Y aquí viene la parte antihumo, evalúa contra umbrales, es decir, profit factor mínimo de 1.1, eh, dry máximo del 30% o lo que tú le elijas.*
+  - *Y por supuesto, dentro del apartado de opciones avanzadas vosotros podéis activar o desactivar funciones como, por ejemplo, Wall Forward, Montecarlo, etcétera, ¿no?*
+  - *Directamente le escribo y le envío, "Créame un bot de tendencia con cruces de medias exponenciales de 50 y 200, filtro ADX mayor que 25, stop loss de dos veces el ATR y take profit de 1 a 1,5 para el euroólar en una hora.*
+
+---
+
+### [045] Indicator Tier List: Which Ones I Rebuilt to Actually Make Money (Tested and Profitable)
+- **Video ID:** `JHFD8D67VLw` · **Fecha Publicación:** `2026-07-11T09:00:39-07:00` · **URL:** https://www.youtube.com/watch?v=JHFD8D67VLw
+- **Relevancia Cuantitativa:** `HIGH_QUANT_VALUE` (44 impactos técnicos · 4906 palabras transcritas)
+- **Módulos Impactados:** `01_arquitectura_sistemas`, `04_ia_y_machine_learning`, `05_gestion_riesgo_carteras`
+
+- **Extractos Técnicos y Reglas Detectadas:**
+  - *Los trader Retail los codician, los piratean, los intentan recrear con cloud sin éxito y basan el 100% de su capital en las señales que estos script escupen en pantalla.*
+  - *El 90% de estos indicadores premium, a nivel de código algorítmico no son más que matemáticas de los años 70 empaquetadas con colores de neón y etiquetas de buy y cells.*
+  - *Para los barridos de liquidez he añadido un parámetro estricto que exige una reversión con cierre de vela, no solo una mecha rápida, lo que elimina hasta el 80% del ruido falso.*
+  - *Al aplicar medias sobre medias sobre el RSI, el indicador se vuelve hermoso a la vista, pero inútil para la ejecución.*
+  - *Con el indicador que te voy a regalar al final del vídeo, tienes a tu disposición cuatro factores dinámicos: tendencia, momentum, volatilidad y volumen con peso 100% configurable por ti.*
+  - *Si tu sistema opera ruptura, subes el ecualizador de volatilidad al 80%.*
+  - *Su cálculo toma el precio medio y le suma o resta un multiplicador de la volatilidad actual usando el ATR.*
+  - *El 90% de estos indicadores desarrollados por Retailer leen la vela de 4 horas actual que todavía no ha cerrado y plasman esos datos temporales en tu gráfico de 5 minutos.*
+
+---
+
+### [046] Debunking the 8-Monitor Myth: My Real Trading Setup
+- **Video ID:** `ONe3dURev8I` · **Fecha Publicación:** `2026-07-09T08:50:23-07:00` · **URL:** https://www.youtube.com/watch?v=ONe3dURev8I
+- **Relevancia Cuantitativa:** `MEDIUM_QUANT_VALUE` (22 impactos técnicos · 2651 palabras transcritas)
+- **Módulos Impactados:** `01_arquitectura_sistemas`, `04_ia_y_machine_learning`, `05_gestion_riesgo_carteras`
+
+
+---
+

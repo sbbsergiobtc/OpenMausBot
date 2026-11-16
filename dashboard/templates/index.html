@@ -1559,6 +1559,61 @@
       max-width: 100%;
       min-width: 0;
     }
+    /* Indicadores globales de ordenación (doble flecha arriba/abajo) en cabeceras de todas las tablas */
+    th.algrok-sortable-th {
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    th.algrok-sortable-th:hover {
+      background-color: rgba(60, 69, 165, 0.08) !important;
+    }
+    html[data-theme="dark"] th.algrok-sortable-th:hover {
+      background-color: rgba(129, 140, 248, 0.14) !important;
+    }
+    .algrok-sort-arrows {
+      display: inline-flex;
+      flex-direction: column;
+      vertical-align: middle;
+      margin-left: 5px;
+      line-height: 0.72;
+      font-size: 7px;
+      gap: 1px;
+      opacity: 0.42;
+      transition: opacity 0.15s ease;
+    }
+    th.algrok-sortable-th:hover .algrok-sort-arrows,
+    th.algrok-sortable-th[data-sort-dir="asc"] .algrok-sort-arrows,
+    th.algrok-sortable-th[data-sort-dir="desc"] .algrok-sort-arrows {
+      opacity: 1;
+    }
+    .algrok-sort-arrows .algrok-arrow-up,
+    .algrok-sort-arrows .algrok-arrow-down {
+      font-style: normal;
+      display: block;
+      color: #6E6E73;
+      transition: color 0.15s ease, opacity 0.15s ease;
+    }
+    html[data-theme="dark"] .algrok-sort-arrows .algrok-arrow-up,
+    html[data-theme="dark"] .algrok-sort-arrows .algrok-arrow-down {
+      color: #94A3B8;
+    }
+    th.algrok-sortable-th[data-sort-dir="asc"] .algrok-arrow-up {
+      color: #3C45A5;
+    }
+    th.algrok-sortable-th[data-sort-dir="asc"] .algrok-arrow-down {
+      opacity: 0.28;
+    }
+    th.algrok-sortable-th[data-sort-dir="desc"] .algrok-arrow-down {
+      color: #3C45A5;
+    }
+    th.algrok-sortable-th[data-sort-dir="desc"] .algrok-arrow-up {
+      opacity: 0.28;
+    }
+    html[data-theme="dark"] th.algrok-sortable-th[data-sort-dir="asc"] .algrok-arrow-up,
+    html[data-theme="dark"] th.algrok-sortable-th[data-sort-dir="desc"] .algrok-arrow-down {
+      color: #818CF8;
+    }
 </style>
 
   <!-- TradingView Official Advanced Charts Script -->
@@ -2611,7 +2666,7 @@
       </div>
 
       <!-- Cuentas en Forward Test (Tarjetas KPI Estilo Cockpit General) -->
-      <div data-kpi-grid="forward-accounts-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div data-kpi-grid="forward-accounts-grid" class="grid grid-cols-1 lg:grid-cols-3 gap-5">
         
         <!-- Tarjeta Cuenta 1: TradFi Broker MT5 / Prop Firm CFD (#53138341) -->
         <div id="ft-propfirm-card" class="glass-card rounded-2xl p-5 space-y-4 border-l-4 border-cyan-400">
@@ -2838,6 +2893,116 @@
           </div>
         </div>
 
+        <!-- Tarjeta Cuenta 3: Libro A · Evaluación Masiva (#53149480 + Pool Crypto L1) -->
+        <div id="ft-libroa-card" class="glass-card rounded-2xl p-5 space-y-4 border-l-4 border-indigo-400">
+          <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-borderWarm pb-3">
+            <div>
+              <div class="flex items-center gap-2 mb-1">
+                <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-indigo-500/20 text-indigo-700 border border-indigo-500/30 whitespace-nowrap" id="ft-libroa-badge">LIBRO A · EVALUACIÓN MASIVA</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-bold text-[#1D1D1F]" id="ft-libroa-title">Libro A MT5 (#53149480)</h3>
+                <span class="badge-neutral-soft font-mono text-[11px] font-bold" id="ft-libroa-count-badge">0.10% Comp.</span>
+              </div>
+            </div>
+            <div class="text-left sm:text-right shrink-0">
+              <span class="text-[10px] text-[#6E6E73] font-mono block uppercase" id="ft-libroa-init-label">CAPITAL INICIAL</span>
+              <div class="text-xs font-mono font-bold text-[#1D1D1F] whitespace-nowrap" id="ft-libroa-init-bal">$1,000,000.00 USD</div>
+            </div>
+          </div>
+
+          <!-- Grid de 6 KPIs (2 filas de 3 KPIs) -->
+          <div data-kpi-grid="forward-card3-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <!-- KPI 1: Balance Vivo -->
+            <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-wallet text-[#1D1D1F] text-[9px]"></i>
+                </div>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Balance Vivo</span>
+              </div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-libroa-balance">$1,000,000.00</div>
+            </div>
+
+            <!-- KPI 2: PnL Realizado -->
+            <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-scale-balanced text-[#1D1D1F] text-[9px]"></i>
+                </div>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Realizado</span>
+              </div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#065F46] tracking-tight truncate" id="ft-libroa-pnl">+$0.00</div>
+            </div>
+
+            <!-- KPI 3: PnL Flotante -->
+            <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-chart-line text-[#1D1D1F] text-[9px]"></i>
+                </div>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Flotante</span>
+              </div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-libroa-floating-pnl">+$0.00</div>
+            </div>
+
+            <!-- KPI 4: Riesgo SL -->
+            <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-shield-halved text-[#1D1D1F] text-[9px]"></i>
+                </div>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Riesgo SL</span>
+              </div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="ft-libroa-risk-sl">$0.00</div>
+            </div>
+
+            <!-- KPI 5: Max Drawdown -->
+            <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-arrow-trend-down text-[#1D1D1F] text-[9px]"></i>
+                </div>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Max DD</span>
+              </div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#065F46] tracking-tight truncate" id="ft-libroa-dd">0.00%</div>
+            </div>
+
+            <!-- KPI 6: Objetivo -->
+            <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between hover:border-[#D1D1D6] transition">
+              <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+                <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0">
+                  <i class="fa-solid fa-flag-checkered text-[#1D1D1F] text-[9px]"></i>
+                </div>
+                <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Objetivo</span>
+              </div>
+              <div class="text-xs sm:text-sm font-bold font-mono text-[#065F46] tracking-tight truncate" id="ft-libroa-target">Promoción B</div>
+            </div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#E6E2D8] space-y-2.5 text-xs font-mono">
+            <div class="flex justify-between items-center text-[#4A4944] gap-2">
+              <span class="font-medium shrink-0">Posición Flotante Actual:</span>
+              <span class="px-2.5 py-1 rounded-md bg-[#EAE5DC] text-[#181A20] font-bold border border-[#DDD7CD] text-[11px] truncate" id="ft-libroa-floating-pos">NINGUNA (Flat / 100% Liquidez)</span>
+            </div>
+            <div class="flex justify-between items-center text-[#6E6D68] text-[11px] gap-2">
+              <span class="shrink-0">Pool Crypto L1:</span>
+              <span class="text-[#065F46] font-semibold truncate" id="ft-libroa-crypto-pool">$1,000,000.00 USDC · 0.10%</span>
+            </div>
+            <div class="pt-2 border-t border-[#DDD7CD] space-y-1.5">
+              <div class="flex items-center justify-between text-[#4A4944]">
+                <span class="font-bold text-[11px] uppercase tracking-wider text-[#181A20] flex items-center gap-1.5">
+                  <i class="fa-solid fa-radar text-[#3C45A5] text-[10px]"></i> Estrategias en Escaneo:
+                </span>
+                <span class="text-[10px] font-mono text-[#6E6D68]" id="ft-libroa-strat-count">0 Modelos</span>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap" id="ft-libroa-active-badges">
+                <!-- Se llena dinámicamente -->
+              </div>
+            </div>
+          </div>
+        </div>
+
       </div>
 
       <!-- ==================== MONITOR MASIVO LIBRO A · MT5 #53149480 & HYPERLIQUID L1 ==================== -->
@@ -2891,6 +3056,21 @@
             <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] block">Trades Cerrados & PnL</span>
             <div class="text-sm font-bold font-mono text-[#1D1D1F]" id="la-kpi-closed-pnl">$0.00 USD</div>
           </div>
+        </div>
+
+        <!-- Curva de Rentabilidad Acumulada · Libro A (#53149480 + Crypto L1) -->
+        <div class="rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] p-4 space-y-2">
+          <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+            <div>
+              <h4 class="text-sm font-bold text-[#1D1D1F] flex items-center gap-2">
+                <i class="fa-solid fa-chart-area text-[#3C45A5]"></i>
+                <span>Curva de Rentabilidad Acumulada · Libro A ($1M + Crypto L1)</span>
+              </h4>
+              <p class="text-[11px] text-[#6E6E73]">Evolución cronológica operación a operación cerrada en Libro A (riesgo 0.1% compuesto)</p>
+            </div>
+            <span id="badge-la-chart-pnl" class="text-xs font-mono font-bold px-2.5 py-1 rounded border text-[#6E6E73] bg-[#F2F2F7] border-[#E5E5EA]">$0.00 USD (0.000%)</span>
+          </div>
+          <div id="la-equity-apexchart" class="w-full h-[220px]"></div>
         </div>
 
         <!-- Filtros + Buscador Libro A -->
@@ -7319,7 +7499,163 @@
           if (e.target.id === 'strategy-modal') closeModal();
         });
       }
+      initGlobalTableSorting();
     });
+
+    // =========================================================================
+    // ORDENACIÓN UNIVERSAL PARA TODAS LAS TABLAS DEL DASHBOARD (TODAS LAS PESTAÑAS)
+    // =========================================================================
+    function signedColorClass(val, zeroCls = 'text-[#6E6E73]') {
+      const n = Number(val || 0);
+      if (n > 0) return 'text-[#065F46]';
+      if (n < 0) return 'text-[#D70015]';
+      return zeroCls;
+    }
+
+    function parseTableSortValue(rawText, cellEl) {
+      if (cellEl && cellEl.hasAttribute('data-sort-val')) {
+        const attrVal = Number(cellEl.getAttribute('data-sort-val'));
+        if (!Number.isNaN(attrVal)) return { kind: 'num', val: attrVal };
+      }
+      const s = String(rawText || '').replace(/\s+/g, ' ').trim();
+      if (!s || s === '-' || s === '--' || s === 'N/A' || s === '—') {
+        return { kind: 'empty', val: null };
+      }
+
+      // 1. Fechas / Timestamps (YYYY-MM-DD... o DD/MM/YYYY...)
+      const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+      if (isoMatch) {
+        const dt = Date.UTC(
+          Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]),
+          Number(isoMatch[4] || 0), Number(isoMatch[5] || 0), Number(isoMatch[6] || 0)
+        );
+        if (!Number.isNaN(dt)) return { kind: 'num', val: dt };
+      }
+      const esMatch = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+      if (esMatch) {
+        const dt = Date.UTC(
+          Number(esMatch[3]), Number(esMatch[2]) - 1, Number(esMatch[1]),
+          Number(esMatch[4] || 0), Number(esMatch[5] || 0), Number(esMatch[6] || 0)
+        );
+        if (!Number.isNaN(dt)) return { kind: 'num', val: dt };
+      }
+
+      // 2. Números, divisas ($-122.31, +$1,005,334.87), porcentajes (+0.53% / 0.68%), pares FT/BT
+      const firstPart = s.split('/')[0].trim();
+      const numCleaned = firstPart
+        .replace(/\$|€|USD|USDC|%|bps|tr|M#/gi, '')
+        .replace(/,/g, '')
+        .trim();
+      const numMatch = numCleaned.match(/^([+-]?\d+(?:\.\d+)?)(?:\s|$|\()/);
+      if (numMatch) {
+        const n = Number(numMatch[1]);
+        if (!Number.isNaN(n)) return { kind: 'num', val: n };
+      }
+
+      // 3. Texto alfabético (orden natural con números embebidos)
+      return { kind: 'str', val: s };
+    }
+
+    function sortHtmlTable(table, colIdx, dir) {
+      const tbody = table.tBodies && table.tBodies[0];
+      if (!tbody) return;
+      const rows = Array.from(tbody.rows);
+      // No ordenar filas de estado vacío (un único <tr> con colspan)
+      if (rows.length <= 1 && rows[0] && rows[0].cells.length <= 1) return;
+
+      table._algrokSorting = true;
+      try {
+        rows.sort((rowA, rowB) => {
+          const cellA = rowA.cells[colIdx];
+          const cellB = rowB.cells[colIdx];
+          const a = parseTableSortValue(cellA ? cellA.innerText : '', cellA);
+          const b = parseTableSortValue(cellB ? cellB.innerText : '', cellB);
+
+          if (a.kind === 'empty' && b.kind === 'empty') return 0;
+          if (a.kind === 'empty') return 1;
+          if (b.kind === 'empty') return -1;
+
+          let cmp = 0;
+          if (a.kind === 'num' && b.kind === 'num') {
+            cmp = a.val - b.val;
+          } else {
+            cmp = String(a.val).localeCompare(String(b.val), 'es', { numeric: true, sensitivity: 'base' });
+          }
+          return dir === 'asc' ? cmp : -cmp;
+        });
+
+        const frag = document.createDocumentFragment();
+        rows.forEach(r => frag.appendChild(r));
+        tbody.appendChild(frag);
+      } finally {
+        setTimeout(() => { table._algrokSorting = false; }, 0);
+      }
+    }
+
+    function bindSortableTable(table) {
+      if (!table || table.dataset.sortBound === '1') return;
+      const thead = table.tHead;
+      if (!thead || !thead.rows || thead.rows.length === 0) return;
+      const headerRow = thead.rows[thead.rows.length - 1];
+      const ths = Array.from(headerRow.cells);
+      if (!ths.length) return;
+
+      table.dataset.sortBound = '1';
+      ths.forEach((th) => {
+        if (th.querySelector('.algrok-sort-arrows')) return;
+        th.classList.add('algrok-sortable-th');
+        const arrows = document.createElement('span');
+        arrows.className = 'algrok-sort-arrows';
+        arrows.setAttribute('aria-hidden', 'true');
+        arrows.innerHTML = '<i class="algrok-arrow-up">&#9650;</i><i class="algrok-arrow-down">&#9660;</i>';
+        th.appendChild(arrows);
+      });
+
+      const tbody = table.tBodies && table.tBodies[0];
+      if (tbody && typeof MutationObserver !== 'undefined') {
+        const obs = new MutationObserver(() => {
+          if (table._algrokSorting) return;
+          clearTimeout(table._algrokResortTimer);
+          table._algrokResortTimer = setTimeout(() => {
+            if (table._algrokSorting) return;
+            const activeTh = table.querySelector('thead tr:last-child th[data-sort-dir]');
+            if (activeTh) {
+              sortHtmlTable(table, activeTh.cellIndex, activeTh.getAttribute('data-sort-dir'));
+            }
+          }, 0);
+        });
+        obs.observe(tbody, { childList: true });
+      }
+    }
+
+    window._reapplyTableSort = function(table) {
+      if (!table || table._algrokSorting) return;
+      const activeTh = table.querySelector('thead tr:last-child th[data-sort-dir]');
+      if (activeTh) {
+        sortHtmlTable(table, activeTh.cellIndex, activeTh.getAttribute('data-sort-dir'));
+      }
+    };
+
+    function initGlobalTableSorting() {
+      document.querySelectorAll('table').forEach(bindSortableTable);
+      if (!window._algrokTableSortDelegated) {
+        window._algrokTableSortDelegated = true;
+        document.addEventListener('click', (e) => {
+          const th = e.target && e.target.closest ? e.target.closest('th.algrok-sortable-th') : null;
+          if (!th) return;
+          const table = th.closest('table');
+          if (!table) return;
+          const colIdx = th.cellIndex;
+          const headerRow = th.parentElement;
+          const ths = headerRow ? Array.from(headerRow.cells) : [];
+          const curDir = th.getAttribute('data-sort-dir');
+          const nextDir = curDir === 'desc' ? 'asc' : 'desc';
+          ths.forEach(h => h.removeAttribute('data-sort-dir'));
+          th.setAttribute('data-sort-dir', nextDir);
+          sortHtmlTable(table, colIdx, nextDir);
+        });
+      }
+    }
 
     // Refresco Completo
     
@@ -7751,7 +8087,7 @@
               <td class="py-2.5 px-3 text-[#181A20] whitespace-nowrap text-[11px]">
                 <span class="font-bold text-[#3C45A5]">${s.family || s.macro_anchor || 'QUANT'}</span> · <span class="text-[#6E6E73]">${s.params || s.symbolic_trigger || ''}</span>
               </td>
-              <td class="py-2.5 px-3 text-right font-bold ${roiBtNum >= 0 ? 'text-[#065F46]' : 'text-[#D70015]'} whitespace-nowrap">
+              <td class="py-2.5 px-3 text-right font-bold ${signedColorClass(roiBtNum)} whitespace-nowrap" data-sort-val="${roiBtNum}">
                 ${roiBtStr}
               </td>
               <td class="py-2.5 px-3 text-right whitespace-nowrap">
@@ -7760,20 +8096,20 @@
               <td class="py-2.5 px-3 text-center whitespace-nowrap">
                 ${orchBadge}
               </td>
-              <td class="py-2.5 px-3 text-right whitespace-nowrap">
+              <td class="py-2.5 px-3 text-right whitespace-nowrap" data-sort-val="${indRoiNum}">
                 <div class="font-bold text-[#181A20]">$${indEq}</div>
-                <div class="text-[10px] ${indRoiNum >= 0 ? 'text-[#065F46]' : 'text-[#D70015]'}">${indRoiNum >= 0 ? '+' : ''}${indRoiNum.toFixed(2)}% · ${indTr} tr</div>
+                <div class="text-[10px] ${signedColorClass(indRoiNum)}">${indRoiNum > 0 ? '+' : ''}${indRoiNum.toFixed(2)}% · ${indTr} tr</div>
               </td>
-              <td class="py-2.5 px-3 text-right whitespace-nowrap">
-                <div class="font-bold ${orchRoiNum >= 0 ? 'text-[#065F46]' : 'text-[#D70015]'}">$${orchEq}</div>
-                <div class="text-[10px] ${orchRoiNum >= 0 ? 'text-[#065F46]' : 'text-[#D70015]'} font-bold">${orchRoiNum >= 0 ? '+' : ''}${orchRoiNum.toFixed(2)}% · ${orchTr} tr</div>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap" data-sort-val="${orchRoiNum}">
+                <div class="font-bold ${signedColorClass(orchRoiNum, 'text-[#181A20]')}">$${orchEq}</div>
+                <div class="text-[10px] ${signedColorClass(orchRoiNum)} font-bold">${orchRoiNum > 0 ? '+' : ''}${orchRoiNum.toFixed(2)}% · ${orchTr} tr</div>
               </td>
-              <td class="py-2.5 px-3 text-right whitespace-nowrap">
-                <div class="font-bold ${qlRoiNum >= 0 ? 'text-[#3C45A5]' : 'text-[#D70015]'}">$${qlEq}</div>
-                <div class="text-[10px] ${qlRoiNum >= 0 ? 'text-[#3C45A5]' : 'text-[#D70015]'} font-semibold">${qlRoiNum >= 0 ? '+' : ''}${qlRoiNum.toFixed(2)}% (${qlMult}x)</div>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap" data-sort-val="${qlRoiNum}">
+                <div class="font-bold ${qlRoiNum > 0 ? 'text-[#3C45A5]' : (qlRoiNum < 0 ? 'text-[#D70015]' : 'text-[#181A20]')}">$${qlEq}</div>
+                <div class="text-[10px] ${qlRoiNum > 0 ? 'text-[#3C45A5]' : (qlRoiNum < 0 ? 'text-[#D70015]' : 'text-[#6E6E73]')} font-semibold">${qlRoiNum > 0 ? '+' : ''}${qlRoiNum.toFixed(2)}% (${qlMult}x)</div>
               </td>
-              <td class="py-2.5 px-3 text-right font-bold ${alphaNum >= 0 ? 'text-[#3C45A5]' : 'text-[#D70015]'} whitespace-nowrap">
-                ${alphaSign}${alphaNum.toFixed(2)}%
+              <td class="py-2.5 px-3 text-right font-bold ${alphaNum > 0 ? 'text-[#3C45A5]' : (alphaNum < 0 ? 'text-[#D70015]' : 'text-[#6E6E73]')} whitespace-nowrap" data-sort-val="${alphaNum}">
+                ${alphaNum > 0 ? '+' : ''}${alphaNum.toFixed(2)}%
               </td>
               <td class="py-2.5 px-3 text-center whitespace-nowrap">
                 <button onclick="viewStrategy('${sid}')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[#FAF7F2] text-[#181A20] hover:bg-[#EAE5DC] transition border border-[#D5D0C5] cursor-pointer">
@@ -8361,8 +8697,8 @@
       const setSignedMoney = (el, val, suffix = '') => {
         if (!el) return;
         const v = Number(val || 0);
-        el.innerText = (v >= 0 ? '+$' : '-$') + Math.abs(v).toFixed(2) + suffix;
-        el.className = 'text-xs sm:text-sm font-bold font-mono tracking-tight truncate ' + (v >= 0 ? 'text-[#065F46]' : 'text-[#D70015]');
+        el.innerText = (v > 0 ? '+$' : (v < 0 ? '-$' : '$')) + Math.abs(v).toFixed(2) + suffix;
+        el.className = 'text-xs sm:text-sm font-bold font-mono tracking-tight truncate ' + signedColorClass(v, 'text-[#1D1D1F]');
       };
 
       const renderStrats = (list) => list.slice(0, 12).map(s =>
@@ -8544,6 +8880,66 @@
         if (c2Badges) c2Badges.innerHTML = renderStrats(listFut);
       }
 
+      // --- TARJETA 3: LIBRO A · EVALUACIÓN MASIVA (#53149480 + POOL CRYPTO L1) ---
+      const la = d.libro_a_massive || {};
+      const laMt5 = la.mt5_account_info || liveSync.libro_a_500k || {};
+      const laSum = la.summary || {};
+      const laOpen = Array.isArray(la.open_positions) ? la.open_positions : [];
+      const laStratsAll = Array.isArray(la.strategies) ? la.strategies : [];
+      const laLogin = la.account_login || laMt5.login || '53149480';
+      const laBal = Number(laMt5.balance ?? 1000000.0);
+      const laEq = Number(laMt5.equity ?? laBal);
+      const laRealPnl = Number(laSum.total_pnl_usd ?? 0.0);
+      const laFloatPnl = Number((laEq - laBal).toFixed(2));
+      const laRiskUsd = laOpen.reduce((acc, p) => acc + Math.abs(Number(p.risk_usd || 0)), 0);
+      const laMaxDd = laStratsAll.reduce((mx, s) => Math.max(mx, Number(s.max_dd_pct || 0)), 0);
+      const laCryptoPool = Number(la.crypto_pool_equity ?? 1000000.0);
+      const laRiskPctLabel = (Number(la.risk_pct || 0.001) * 100).toFixed(2) + '%';
+
+      const laTitleEl = document.getElementById('ft-libroa-title');
+      const laCountBadgeEl = document.getElementById('ft-libroa-count-badge');
+      const laBalEl = document.getElementById('ft-libroa-balance');
+      const laPnlEl = document.getElementById('ft-libroa-pnl');
+      const laFloatEl = document.getElementById('ft-libroa-floating-pnl');
+      const laRiskEl = document.getElementById('ft-libroa-risk-sl');
+      const laDdEl = document.getElementById('ft-libroa-dd');
+      const laTargetEl = document.getElementById('ft-libroa-target');
+      const laFloatPosEl = document.getElementById('ft-libroa-floating-pos');
+      const laCryptoPoolEl = document.getElementById('ft-libroa-crypto-pool');
+      const laStratCountEl = document.getElementById('ft-libroa-strat-count');
+      const laBadgesEl = document.getElementById('ft-libroa-active-badges');
+
+      if (laTitleEl) laTitleEl.innerText = `Libro A MT5 (#${laLogin})`;
+      if (laCountBadgeEl) laCountBadgeEl.innerText = `${laRiskPctLabel} Comp.`;
+      if (laBalEl) laBalEl.innerText = '$' + laBal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      setSignedMoney(laPnlEl, laRealPnl);
+      setSignedMoney(laFloatEl, laFloatPnl);
+      if (laRiskEl) laRiskEl.innerText = '$' + laRiskUsd.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      if (laDdEl) {
+        laDdEl.innerText = laMaxDd.toFixed(2) + '%';
+        laDdEl.className = 'text-xs sm:text-sm font-bold font-mono tracking-tight truncate ' + (laMaxDd > 5 ? 'text-[#D70015]' : 'text-[#065F46]');
+      }
+      if (laTargetEl) laTargetEl.innerText = '≥ 10 Trades · PF≥1.4';
+      if (laFloatPosEl) {
+        if (laOpen.length > 0) {
+          const syms = [...new Set(laOpen.map(p => p.symbol || p.asset).filter(Boolean))].slice(0, 4).join(', ');
+          laFloatPosEl.innerText = `${laOpen.length} Abiertas (${syms})`;
+          laFloatPosEl.className = 'px-2.5 py-1 rounded-md bg-[#EEF2FF] text-[#3730A3] font-bold border border-[#C7D2FE] text-[11px] truncate';
+        } else {
+          laFloatPosEl.innerText = 'NINGUNA (Flat / 100% Liquidez)';
+          laFloatPosEl.className = 'px-2.5 py-1 rounded-md bg-[#EAE5DC] text-[#181A20] font-bold border border-[#DDD7CD] text-[11px] truncate';
+        }
+      }
+      if (laCryptoPoolEl) laCryptoPoolEl.innerText = '$' + laCryptoPool.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ` USDC · ${laRiskPctLabel}`;
+      const laFilteredStrats = laStratsAll.filter(s => {
+        const dm = String(s.desk_mode || '').toUpperCase();
+        const isPropS = dm.startsWith('PROP') || dm.includes('PROP_FIRM') || dm.includes('FONDEO');
+        return isCap ? !isPropS : isPropS;
+      });
+      const laDisplayStrats = laFilteredStrats.length ? laFilteredStrats : laStratsAll;
+      if (laStratCountEl) laStratCountEl.innerText = `${laDisplayStrats.length} Modelos`;
+      if (laBadgesEl) laBadgesEl.innerHTML = renderStrats(laDisplayStrats);
+
       // 4. Posiciones Flotantes en Vivo (Tarjeta 1 y Tarjeta 2)
       const posEl = document.getElementById('ft-pf-floating-pos');
       const slEl = document.getElementById('ft-pf-floating-sl');
@@ -8616,8 +9012,8 @@
       const totalPnl = Number(sum.total_pnl_usd || 0.0);
       const pnlEl = document.getElementById('la-kpi-closed-pnl');
       if (pnlEl) {
-        pnlEl.innerText = `${totalPnl >= 0 ? '+$' : '-$'}${Math.abs(totalPnl).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} USD`;
-        pnlEl.className = 'text-sm font-bold font-mono ' + (totalPnl >= 0 ? 'text-[#065F46]' : 'text-[#D70015]');
+        pnlEl.innerText = `${totalPnl > 0 ? '+$' : (totalPnl < 0 ? '-$' : '$')}${Math.abs(totalPnl).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} USD`;
+        pnlEl.className = 'text-sm font-bold font-mono ' + signedColorClass(totalPnl, 'text-[#1D1D1F]');
       }
       setTxt('la-kpi-closed-cnt', `${sum.closed_trades_count || 0} Trades`);
 
@@ -8628,7 +9024,86 @@
       setTxt('la-filter-CAP', `Capital Propio (${sum.capital_propio_count || 0})`);
       setTxt('la-filter-PROP', `Prop Firm (${sum.prop_firm_count || 0})`);
 
+      renderLibroAMassiveCurve(data);
       renderLibroAMassiveTable();
+    }
+
+    let laEquityChartInstance = null;
+    function renderLibroAMassiveCurve(data) {
+      const chartEl = document.getElementById('la-equity-apexchart');
+      if (!chartEl || typeof ApexCharts === 'undefined') return;
+
+      const allTrades = [];
+      (data.strategies || []).forEach(s => {
+        (s.closed_trades || []).forEach(ct => {
+          allTrades.push({
+            t: ct.exit_time || ct.entry_time || '',
+            pnl: Number(ct.pnl_usd || 0),
+            sid: s.strategy_id,
+            sym: ct.symbol || s.asset
+          });
+        });
+      });
+      allTrades.sort((a, b) => String(a.t).localeCompare(String(b.t)));
+
+      let cum = 0.0;
+      const categories = [data.started_at ? formatSpanishDateTime(data.started_at) : 'Inicio'];
+      const seriesData = [0.0];
+      allTrades.forEach(tr => {
+        cum = Number((cum + tr.pnl).toFixed(2));
+        categories.push(tr.t ? formatSpanishDateTime(tr.t) : '-');
+        seriesData.push(cum);
+      });
+
+      const lastPnl = seriesData[seriesData.length - 1] || 0.0;
+      const pct = (lastPnl / 1000000.0) * 100.0;
+      const badge = document.getElementById('badge-la-chart-pnl');
+      if (badge) {
+        const sign = lastPnl > 0 ? '+' : (lastPnl < 0 ? '-' : '');
+        badge.innerText = `${sign}$${Math.abs(lastPnl).toFixed(2)} USD (${lastPnl > 0 ? '+' : ''}${pct.toFixed(3)}%)`;
+        badge.className = 'text-xs font-mono font-bold px-2.5 py-1 rounded border ' + (
+          lastPnl > 0 ? 'text-[#065F46] bg-[#ECFDF5] border-[#A7F3D0]' :
+          (lastPnl < 0 ? 'text-[#D70015] bg-[#FEF2F2] border-[#FECACA]' : 'text-[#6E6E73] bg-[#F2F2F7] border-[#E5E5EA]')
+        );
+      }
+
+      const lineColor = lastPnl > 0 ? '#10B981' : (lastPnl < 0 ? '#EF4444' : '#64748B');
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      const labelColor = isDark ? '#94A3B8' : '#6E6E73';
+      const gridColor = isDark ? '#242E42' : '#E5E5EA';
+
+      const options = {
+        chart: { type: 'area', height: 220, background: 'transparent', toolbar: { show: false }, animations: { enabled: false } },
+        series: [{ name: 'PnL Acumulado Libro A ($ USD)', data: seriesData }],
+        colors: [lineColor],
+        stroke: { curve: 'smooth', width: 2.2 },
+        fill: { type: 'gradient', gradient: { shadeIntensity: 1, opacityFrom: 0.28, opacityTo: 0.03, stops: [0, 100] } },
+        dataLabels: { enabled: false },
+        xaxis: {
+          categories,
+          labels: { style: { colors: labelColor, fontSize: '10px', fontFamily: 'monospace' }, hideOverlappingLabels: true },
+          axisBorder: { color: gridColor },
+          axisTicks: { color: gridColor }
+        },
+        yaxis: {
+          labels: {
+            style: { colors: labelColor, fontSize: '10px', fontFamily: 'monospace' },
+            formatter: v => (v >= 0 ? '+$' : '-$') + Math.abs(v).toFixed(0)
+          }
+        },
+        grid: { borderColor: gridColor, strokeDashArray: 3 },
+        tooltip: {
+          theme: isDark ? 'dark' : 'light',
+          y: { formatter: v => (v >= 0 ? '+$' : '-$') + Math.abs(v).toFixed(2) + ' USD' }
+        }
+      };
+
+      if (laEquityChartInstance) {
+        laEquityChartInstance.updateOptions(options, true, true);
+      } else {
+        laEquityChartInstance = new ApexCharts(chartEl, options);
+        laEquityChartInstance.render();
+      }
     }
 
     function filterLibroAMassive(mode) {
@@ -8709,12 +9184,12 @@
             <td class="py-2 px-3 font-bold text-[#1D1D1F]">${s.asset} · ${s.timeframe}</td>
             <td class="py-2 px-3 text-center">${sigBadge}</td>
             <td class="py-2 px-3">${posHtml}</td>
-            <td class="py-2 px-3 text-right font-bold text-[#1D1D1F]">${s.trades || 0} <span class="text-[10px] text-[#6E6E73]">(${s.wins || 0}W/${s.losses || 0}L)</span></td>
-            <td class="py-2 px-3 text-right">${ftWr.toFixed(1)}% <span class="text-[#6E6E73]">/ ${btWr.toFixed(1)}%</span></td>
-            <td class="py-2 px-3 text-right">${ftPf.toFixed(2)} <span class="text-[#6E6E73]">/ ${btPf.toFixed(2)}</span></td>
-            <td class="py-2 px-3 text-right text-[#B45309]">${ftDd.toFixed(2)}% <span class="text-[#6E6E73]">/ ${btDd.toFixed(2)}%</span></td>
-            <td class="py-2 px-3 text-right">
-              <div class="font-bold ${ftRoi >= 0 ? 'text-[#065F46]' : 'text-[#D70015]'}">$${Number(s.equity || 1000).toFixed(2)} (${ftRoi >= 0 ? '+' : ''}${ftRoi.toFixed(2)}%)</div>
+            <td class="py-2 px-3 text-right font-bold text-[#1D1D1F]" data-sort-val="${s.trades || 0}">${s.trades || 0} <span class="text-[10px] text-[#6E6E73]">(${s.wins || 0}W/${s.losses || 0}L)</span></td>
+            <td class="py-2 px-3 text-right" data-sort-val="${ftWr}">${ftWr.toFixed(1)}% <span class="text-[#6E6E73]">/ ${btWr.toFixed(1)}%</span></td>
+            <td class="py-2 px-3 text-right" data-sort-val="${ftPf}">${ftPf.toFixed(2)} <span class="text-[#6E6E73]">/ ${btPf.toFixed(2)}</span></td>
+            <td class="py-2 px-3 text-right ${ftDd > 0 ? 'text-[#B45309]' : 'text-[#6E6E73]'}" data-sort-val="${ftDd}">${ftDd.toFixed(2)}% <span class="text-[#6E6E73]">/ ${btDd.toFixed(2)}%</span></td>
+            <td class="py-2 px-3 text-right" data-sort-val="${ftRoi}">
+              <div class="font-bold ${signedColorClass(ftRoi)}">$${Number(s.equity || 1000000).toFixed(2)} (${ftRoi > 0 ? '+' : ''}${ftRoi.toFixed(2)}%)</div>
               <div class="text-[10px] text-[#6E6E73]">BT: +${btRoi.toFixed(2)}%</div>
             </td>
             <td class="py-2 px-3 text-center">
@@ -11710,6 +12185,9 @@
             tr.replaceChildren(...permuted);
           }
         });
+        if (typeof window._reapplyTableSort === 'function' && tableState.table) {
+          window._reapplyTableSort(tableState.table);
+        }
       }
 
       resetTableOrder(tableId) {
