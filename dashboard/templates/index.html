@@ -245,11 +245,13 @@
     }
 
     /* Preservar texto blanco en botones de emergencia y oscuros auténticos */
-    .btn-emergency, #btn-kill-switch, #btn-emergency-halt, .cta-primary-btn, button.btn-primary-dark, .badge-dark-solid {
+    .btn-emergency, #btn-kill-switch, #btn-emergency-halt, .cta-primary-btn, button.btn-primary-dark, .badge-dark-solid,
+    .bg-\[\#1D1D1F\].text-white, .bg-\[\#1D1D1F\] .text-white, button.bg-\[\#1D1D1F\] {
       color: #FFFFFF !important;
     }
 
-    .btn-emergency *, #btn-kill-switch *, #btn-emergency-halt *, .cta-primary-btn *, button.btn-primary-dark *, .badge-dark-solid * {
+    .btn-emergency *, #btn-kill-switch *, #btn-emergency-halt *, .cta-primary-btn *, button.btn-primary-dark *, .badge-dark-solid *,
+    button.bg-\[\#1D1D1F\] * {
       color: #FFFFFF !important;
     }
 
@@ -2321,23 +2323,15 @@
 <!-- ==================== DESGLOSE DE RACHAS Y CICLOS DE CRECIMIENTO (PEAK-VALLEY SWING ANALYSIS) ==================== -->
       <div id="streaks-analysis-section" class="rounded-2xl p-6 border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs space-y-5 w-full">
         
-        <!-- Encabezado con Badges y KPIs Resumen -->
-        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-[#F2F2F7] pb-4">
+        <!-- Encabezado y KPIs Resumen en una única fila debajo del subtítulo -->
+        <div class="flex flex-col gap-3 border-b border-[#F2F2F7] pb-4">
           <div>
-            <div class="flex items-center gap-2 mb-1">
-              <span class="badge-brand-indigo font-mono">
-                <i class="fa-solid fa-chart-line mr-1 text-[#1D1D1F]"></i> CICLOS DE CRECIMIENTO & RETROCESO
-              </span>
-              <span class="badge-neutral-soft font-mono">
-                Análisis Picos y Valles (ZigZag)
-              </span>
-            </div>
             <h3 id="streak-card-title" class="text-base font-bold text-[#1D1D1F] tracking-tight">Desglose de Rachas (Picos y Valles)</h3>
             <p id="streak-card-subtitle" class="text-xs text-[#6E6E73]">Descomposición en tramos alcistas y bajistas para auditar la consistencia del crecimiento compuesto y la contención del Drawdown Peak-to-Trough.</p>
           </div>
           
-          <!-- KPIs Resumen de Rachas -->
-          <div data-kpi-grid="backtests-streaks-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full lg:w-auto shrink-0">
+          <!-- KPIs Resumen de Rachas (1 fila única para Capital Propio y Fondeo) -->
+          <div data-kpi-grid="backtests-streaks-kpis" class="grid grid-cols-1 sm:grid-flow-col sm:auto-cols-fr gap-2.5 w-full">
             <div id="streak-kpi-passes-card" class="bg-[#FAFAFC] px-3.5 py-2 rounded-xl border border-[#E5E5EA] hidden">
               <div class="flex items-center gap-1.5 mb-1">
                 <i class="fa-solid fa-trophy text-[#1D1D1F] text-[10px]"></i>
