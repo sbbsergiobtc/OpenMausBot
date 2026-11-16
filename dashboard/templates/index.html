@@ -14462,7 +14462,7 @@
               found.push(el);
               return;
             }
-            if (el.closest('select, option, input, textarea, tbody, canvas, svg, .apexcharts-canvas, .tv-lightweight-charts, #notifications-dropdown, #ui-customizer-wrapper, #sidebar-nav, [id^="chart-"], .algrok-color-palette-popover, .sidebar-icon-popover')) {
+            if (el.closest('select, option, input, textarea, tbody, canvas, svg, .apexcharts-canvas, .tv-lightweight-charts, #notifications-dropdown, #ui-customizer-wrapper, #sidebar-nav, [id^="chart-"], .algrok-color-palette-popover, .sidebar-icon-popover, #cockpit-macro-events-container, #streak-chips-container, #ft-card1-active-badges, #ft-card2-active-badges')) {
               return;
             }
             if (el.closest('button') && el.closest('button').id && /^(btn-ui-|btn-notifications-bell)/.test(el.closest('button').id)) {
