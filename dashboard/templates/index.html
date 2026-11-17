@@ -3152,6 +3152,37 @@
         </div>
       </div>
 
+      <!-- ==================== INSPECTOR INDIVIDUAL DE ESTRATEGIA EN FORWARD TEST ==================== -->
+      <div id="ft-strategy-inspector-card" class="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs p-5 space-y-4 w-full border-l-4 border-l-emerald-500">
+        <div class="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-3 border-b border-[#E5E5EA] pb-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2 mb-1">
+              <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-500/15 text-[#065F46] border border-emerald-500/30 whitespace-nowrap" id="ft-indiv-desk-badge">INSPECTOR INDIVIDUAL · CAPITAL PROPIO</span>
+              <span class="text-[11px] font-mono text-[#6E6E73]" id="ft-indiv-meta-badges">Selecciona cualquier estrategia para auditar su Forward Test</span>
+            </div>
+            <h3 class="text-base font-bold text-[#1D1D1F] flex items-center gap-2">
+              <i class="fa-solid fa-magnifying-glass-chart text-emerald-600"></i>
+              <span>Desempeño Individual por Estrategia en Forward Test</span>
+            </h3>
+            <p class="text-xs text-[#6E6E73] mt-0.5">
+              Curva de rentabilidad acumulada, posición flotante viva, drawdown e historial individual de operaciones (Libro A + Testnet/MT5).
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 w-full xl:w-auto">
+            <div class="segmented-control">
+              <button id="ft-indiv-filter-ALL" onclick="setFtIndivFilter('ALL')" class="segmented-pill active">Todas</button>
+              <button id="ft-indiv-filter-ACTIVITY" onclick="setFtIndivFilter('ACTIVITY')" class="segmented-pill">Con Trades/Abierta</button>
+              <button id="ft-indiv-filter-CRYPTO" onclick="setFtIndivFilter('CRYPTO')" class="segmented-pill">Crypto</button>
+              <button id="ft-indiv-filter-TRADFI" onclick="setFtIndivFilter('TRADFI')" class="segmented-pill">TradFi</button>
+            </div>
+            <select id="ft-indiv-strat-select" onchange="onSelectFtIndividualStrategy(this.value)" class="px-3 py-1.5 rounded-lg border border-[#E5E5EA] bg-[#FAFAFC] text-xs font-mono font-semibold text-[#1D1D1F] min-w-[260px] max-w-full">
+              <option value="">Cargando estrategias...</option>
+            </select>
+          </div>
+        </div>
+        <div id="ft-indiv-body-host" class="space-y-4"></div>
+      </div>
+
       <!-- ==================== TARJETA DE CURVA DE RENTABILIDAD EN TIEMPO REAL ==================== -->
       <div class="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs p-5 space-y-3 w-full">
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
@@ -7425,7 +7456,26 @@
           ? marked.parse(rawMarkdown)
           : `<pre class="p-4 bg-[#EAE5DC]/40 rounded-xl text-xs font-mono whitespace-pre-wrap">${rawMarkdown}</pre>`;
 
-        if (contentEl) contentEl.innerHTML = parsedHtml;
+        if (contentEl) {
+          contentEl.innerHTML = `
+            <div class="mb-6 rounded-2xl border border-[#E5E5EA] bg-[#FAFAFC] p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E5EA] pb-2">
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-[#065F46] border border-emerald-500/30">FORWARD TEST EN VIVO · ${id}</span>
+                  <span class="text-xs font-mono text-[#6E6E73]" id="modal-ft-indiv-meta-badges"></span>
+                </div>
+                <span class="text-[11px] font-mono font-semibold text-[#3C45A5]" id="modal-ft-indiv-desk-badge"></span>
+              </div>
+              <div id="modal-ft-indiv-host" class="space-y-4"></div>
+            </div>
+            <div class="pt-2 border-t border-[#E5E5EA]">${parsedHtml}</div>
+          `;
+          if (typeof mountIndivInspector === 'function') {
+            mountIndivInspector('modal-ft-indiv-host', 'modal-ft-indiv');
+            renderIndivStrategyPanelInto('modal-ft-indiv', id);
+            onSelectFtIndividualStrategy(id, true);
+          }
+        }
       } catch (err) {
         console.error('Error cargando ficha técnica:', err);
         if (contentEl) {
@@ -7498,6 +7548,9 @@
         modal.addEventListener('click', (e) => {
           if (e.target.id === 'strategy-modal') closeModal();
         });
+      }
+      if (typeof mountIndivInspector === 'function') {
+        mountIndivInspector('ft-indiv-body-host', 'ft-indiv');
       }
       initGlobalTableSorting();
     });
@@ -7734,11 +7787,12 @@
           badgePnl.innerText = `${sign}$${pnl.toFixed(2)} USD (${sign}${pct.toFixed(2)}%)`;
           badgePnl.className = 'text-xs font-mono font-bold px-2.5 py-1 rounded border ' + (pnl >= 0 ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : 'text-rose-400 bg-rose-500/10 border-rose-500/20');
         } else if (currentFtCurveSegment === 'HL') {
-          const pnl = Number(last.hl_balance) - 1000.0;
-          const pct = (pnl / 1000.0) * 100.0;
-          const sign = pnl >= 0 ? '+' : '';
-          badgePnl.innerText = `${sign}${pnl.toFixed(2)} USDC (${sign}${pct.toFixed(2)}%)`;
-          badgePnl.className = 'text-xs font-mono font-bold px-2.5 py-1 rounded border ' + (pnl >= 0 ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : 'text-rose-400 bg-rose-500/10 border-rose-500/20');
+          const hlInit = Number((cachedForwardStateData && cachedForwardStateData.crypto_account && cachedForwardStateData.crypto_account.allocated_capital) || 999.0);
+          const pnl = Number(last.hl_balance) - hlInit;
+          const pct = hlInit > 0 ? (pnl / hlInit) * 100.0 : 0.0;
+          const sign = pnl > 0 ? '+' : (pnl < 0 ? '-' : '');
+          badgePnl.innerText = `${sign}${Math.abs(pnl).toFixed(2)} USDC (${pnl > 0 ? '+' : ''}${pct.toFixed(2)}%)`;
+          badgePnl.className = 'text-xs font-mono font-bold px-2.5 py-1 rounded border ' + (pnl > 0 ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : (pnl < 0 ? 'text-rose-400 bg-rose-500/10 border-rose-500/20' : 'text-slate-400 bg-slate-500/10 border-slate-500/20'));
         } else {
           const pnl = Number(last.pnl_real_usd);
           const pct = Number(last.pnl_pct);
@@ -8752,23 +8806,24 @@
 
         // --- TARJETA 2: HYPERLIQUID L1 TESTNET (CRYPTO DEX REAL) ---
         const ca = d.crypto_account || {};
-        const hlBal = Number(ca.balance ?? cap.hl_balance ?? 1000.0);
+        const hlInit = Number(ca.allocated_capital || 1000.0);
+        const hlBal = Number(ca.balance ?? cap.hl_balance ?? hlInit);
         const hlEq = Number(ca.equity ?? cap.hl_equity ?? hlBal);
-        const hlPnl = Number(ca.realized_pnl != null ? ca.realized_pnl : (hlBal - 1000.0));
+        const hlPnl = Number(ca.realized_pnl != null ? ca.realized_pnl : (hlBal - hlInit));
         const hlFloat = Number((hlEq - hlBal).toFixed(2));
-        const hlPct = ((hlBal - 1000.0) / 1000.0) * 100.0;
+        const hlPct = hlInit > 0 ? ((hlBal - hlInit) / hlInit) * 100.0 : 0.0;
         const hlFloatPct = hlBal > 0 ? (hlFloat / hlBal * 100) : 0;
-        const hlPos = allOpenPos.filter(p => p.branch === 'CAPITAL_PROPIO' && p.symbol === 'SOL-PERP');
+        const hlPos = allOpenPos.filter(p => p.venue === 'HYPERLIQUID_TESTNET' || (p.branch === 'CAPITAL_PROPIO' && ['SOL-PERP', 'BTC-PERP', 'ETH-PERP'].includes(p.symbol) && p.venue !== 'HYPERLIQUID_L1_DEX'));
         const hlRiskUsd = hlPos.reduce((acc, p) => acc + Math.abs(Number(p.risk_usd || 0)), 0);
 
         if (c2Badge) {
-          c2Badge.innerText = 'CAPITAL PROPIO · CRYPTO DEX';
+          c2Badge.innerText = ca.live_testnet ? 'CAPITAL PROPIO · TESTNET REAL' : 'CAPITAL PROPIO · CRYPTO DEX';
           c2Badge.className = 'px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-amber-500/20 text-amber-700 border border-amber-500/30 whitespace-nowrap';
         }
         if (c2Title) c2Title.innerText = 'Hyperliquid L1 Testnet (USDC)';
-        if (c2CountBadge) c2CountBadge.innerText = `${ca.total_trades || 0} Trades HL`;
+        if (c2CountBadge) c2CountBadge.innerText = ca.live_testnet ? 'Testnet Live' : `${ca.total_trades || 0} Trades HL`;
         if (c2InitLabel) c2InitLabel.innerText = 'INICIAL';
-        if (c2InitBal) c2InitBal.innerText = '1,000.00 USDC';
+        if (c2InitBal) c2InitBal.innerText = hlInit.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' USDC';
         if (c2BalEl) c2BalEl.innerText = hlBal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' USDC';
         if (c2BalBadge) c2BalBadge.innerText = (hlPct >= 0 ? '+' : '') + hlPct.toFixed(2) + '%';
 
@@ -8789,9 +8844,13 @@
         if (c2DdLimit) c2DdLimit.innerText = '-15.00% Max';
         if (c2Target) c2Target.innerText = '≥ +30.0%';
         if (c2TargetBadge) c2TargetBadge.innerText = 'CAGR';
+        const subSt = ca.subaccounts_status || {};
+        const volStr = subSt.unlocked
+          ? `Subcuentas activas (${(subSt.subaccounts || []).length})`
+          : (subSt.traded_volume_usd != null ? `Vol. Testnet: $${Number(subSt.traded_volume_usd).toLocaleString('en-US', {maximumFractionDigits: 0})} / $100k` : 'Testnet L1 Live');
         if (c2Exec) c2Exec.innerText = hlPos.length > 0
-          ? `Posición activa: ${hlPos[0].side} ${hlPos[0].symbol} @ ${Number(hlPos[0].entry_price).toFixed(2)}`
-          : 'Microestructura verificada · Flat / Esperando señal VWAP';
+          ? `Activa: ${hlPos[0].side} ${hlPos[0].symbol} @ ${Number(hlPos[0].entry_price).toFixed(2)} · ${volStr}`
+          : `Flat / Esperando señal · ${volStr}`;
 
         const cryptoStrats = capStrats.filter(s => ['SOL', 'BTC', 'ETH'].some(tok => String(s.symbol || s.asset || s.id || '').includes(tok)));
         const hlList = cryptoStrats.length ? cryptoStrats : [{ id: 'STRAT-20261024-028 (SOL/USDC)' }];
@@ -8963,6 +9022,423 @@
 
       allFtOrders = d.order_history || [];
       renderFtOrdersTable(allFtOrders);
+      populateFtIndividualSelector();
+    }
+
+    // =========================================================================
+    // INSPECTOR INDIVIDUAL DE ESTRATEGIA EN FORWARD TEST (TARJETA + MODAL FICHA)
+    // =========================================================================
+    let currentFtIndivFilter = 'ALL';
+    let selectedFtIndivStrategyId = '';
+    const indivChartInstances = {};
+
+    function createIndivInspectorBodyMarkup(prefix) {
+      return `
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between">
+            <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+              <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0"><i class="fa-solid fa-wallet text-[9px]"></i></div>
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Equity FT</span>
+            </div>
+            <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="${prefix}-kpi-eq">$1,000.00</div>
+          </div>
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between">
+            <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+              <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0"><i class="fa-solid fa-scale-balanced text-[9px]"></i></div>
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Realizado</span>
+            </div>
+            <div class="text-xs sm:text-sm font-bold font-mono text-[#6E6E73] tracking-tight truncate" id="${prefix}-kpi-pnl">$0.00 (0.00%)</div>
+          </div>
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between">
+            <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+              <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0"><i class="fa-solid fa-chart-line text-[9px]"></i></div>
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">PnL Flotante</span>
+            </div>
+            <div class="text-xs sm:text-sm font-bold font-mono text-[#6E6E73] tracking-tight truncate" id="${prefix}-kpi-float">$0.00</div>
+          </div>
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between">
+            <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+              <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0"><i class="fa-solid fa-bullseye text-[9px]"></i></div>
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Win Rate FT / BT</span>
+            </div>
+            <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="${prefix}-kpi-wr">0.0% / 0.0%</div>
+          </div>
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between">
+            <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+              <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0"><i class="fa-solid fa-bolt text-[9px]"></i></div>
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Profit Factor FT / BT</span>
+            </div>
+            <div class="text-xs sm:text-sm font-bold font-mono text-[#1D1D1F] tracking-tight truncate" id="${prefix}-kpi-pf">0.00 / 0.00</div>
+          </div>
+          <div class="p-3 rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] shadow-xs flex flex-col justify-between">
+            <div class="flex items-center gap-1.5 min-w-0 mb-1.5">
+              <div class="h-4 w-4 rounded bg-[#F2F2F7] flex items-center justify-center text-[#1D1D1F] shrink-0"><i class="fa-solid fa-arrow-trend-down text-[9px]"></i></div>
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-[#6E6E73] truncate">Max DD FT / BT</span>
+            </div>
+            <div class="text-xs sm:text-sm font-bold font-mono text-[#6E6E73] tracking-tight truncate" id="${prefix}-kpi-dd">0.00% / 0.00%</div>
+          </div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-[#FAF7F2] border border-[#E6E2D8] flex flex-col md:flex-row justify-between items-start md:items-center gap-2 text-xs font-mono">
+          <span class="font-semibold text-[#4A4944] shrink-0">Posición Flotante Actual:</span>
+          <div class="flex flex-wrap items-center gap-2" id="${prefix}-open-pos-bar">
+            <span class="px-2.5 py-1 rounded-md bg-[#EAE5DC] text-[#181A20] font-bold border border-[#DDD7CD]">NINGUNA (Flat / 100% Liquidez)</span>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] p-4 space-y-2">
+          <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+            <div>
+              <h4 class="text-xs sm:text-sm font-bold text-[#1D1D1F] flex items-center gap-1.5">
+                <i class="fa-solid fa-chart-area text-[#3C45A5]"></i>
+                <span id="${prefix}-curve-title">Curva de Rentabilidad Individual (Forward Test)</span>
+              </h4>
+              <p class="text-[11px] text-[#6E6E73]" id="${prefix}-curve-sub">Evolución acumulada de la estrategia seleccionada</p>
+            </div>
+            <span id="${prefix}-curve-badge" class="text-xs font-mono font-bold px-2.5 py-1 rounded border text-[#6E6E73] bg-[#F2F2F7] border-[#E5E5EA]">$0.00 (0.00%)</span>
+          </div>
+          <div id="${prefix}-strat-apexchart" class="w-full h-[210px]"></div>
+        </div>
+
+        <div class="overflow-x-auto max-h-[320px] rounded-xl border border-[#E5E5EA]">
+          <table id="table-${prefix}-trades" class="w-full text-left text-[11px] font-mono whitespace-nowrap">
+            <thead class="bg-[#FAFAFC] text-[#6E6E73] border-b border-[#E5E5EA] uppercase text-[10px]">
+              <tr>
+                <th class="py-2 px-3">Fecha / Hora UTC</th>
+                <th class="py-2 px-3">Origen / Venue</th>
+                <th class="py-2 px-3">Símbolo</th>
+                <th class="py-2 px-3">Acción</th>
+                <th class="py-2 px-3 text-right">Lotes</th>
+                <th class="py-2 px-3 text-right">Entrada</th>
+                <th class="py-2 px-3 text-right">Salida</th>
+                <th class="py-2 px-3 text-right">Comisión</th>
+                <th class="py-2 px-3 text-right">PnL Neto</th>
+                <th class="py-2 px-3 text-right">Balance Acum.</th>
+              </tr>
+            </thead>
+            <tbody id="${prefix}-trades-tbody" class="divide-y divide-[#F2F2F7]"></tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function mountIndivInspector(hostId, prefix) {
+      const host = document.getElementById(hostId);
+      if (!host) return;
+      host.innerHTML = createIndivInspectorBodyMarkup(prefix);
+      if (typeof bindSortableTable === 'function') {
+        const tbl = document.getElementById(`table-${prefix}-trades`);
+        if (tbl) bindSortableTable(tbl);
+      }
+    }
+
+    function getAllFtStrategiesPool() {
+      const d = cachedForwardStateData || {};
+      const la = cachedLibroAMassiveData || d.libro_a_massive || {};
+      const map = new Map();
+      (la.strategies || []).forEach(s => {
+        if (s && s.strategy_id) map.set(s.strategy_id, Object.assign({}, s));
+      });
+      (d.active_strategies || []).forEach(s => {
+        const sid = s && (s.strategy_id || s.id);
+        if (!sid) return;
+        const prev = map.get(sid) || { strategy_id: sid };
+        map.set(sid, Object.assign({}, s, prev, {
+          family: prev.family || s.family || s.macro_anchor,
+          params: prev.params || s.params || s.symbolic_trigger,
+          bt_roi_pct: prev.bt_roi_pct || s.roi_total_pct || 0,
+          bt_wr: prev.bt_wr || s.win_rate || 0,
+          bt_pf: prev.bt_pf || s.profit_factor || 0,
+          bt_max_dd: prev.bt_max_dd || s.max_dd || 0,
+        }));
+      });
+      return Array.from(map.values());
+    }
+
+    function buildStrategyFtProfile(stratId) {
+      const d = cachedForwardStateData || {};
+      const pool = getAllFtStrategiesPool();
+      const s = pool.find(x => (x.strategy_id || x.id) === stratId) || { strategy_id: stratId };
+      const allOpen = Array.isArray(d.open_positions) ? d.open_positions : [];
+      const ca = d.crypto_account || {};
+      const testnetFills = Array.isArray(ca.testnet_fills) ? ca.testnet_fills.filter(f => f.strategy_id === stratId) : [];
+
+      const liveTestnetPos = allOpen.find(p => p.strategy === stratId && p.venue === 'HYPERLIQUID_TESTNET');
+      const liveOtherPos = allOpen.find(p => p.strategy === stratId && p.venue !== 'HYPERLIQUID_TESTNET');
+      const laOpen = s.open_position || s.book_a_open_position || null;
+      const activePos = liveTestnetPos || liveOtherPos || laOpen;
+
+      const laClosed = Array.isArray(s.closed_trades) ? s.closed_trades : [];
+      const symAsset = s.asset || (activePos && activePos.symbol) || 'N/A';
+      const isCrypto = Boolean(s.is_crypto || ['BTC', 'ETH', 'SOL'].some(c => String(symAsset).toUpperCase().includes(c)));
+      const dmUpper = String(s.desk_mode || s.branch || '').toUpperCase();
+      const isProp = dmUpper.startsWith('PROP') || dmUpper.includes('PROP_FIRM') || dmUpper.includes('FONDEO');
+
+      const baseEq = 1000.0;
+      const eqFt = s.equity != null ? Number(s.equity) : Number(s.book_a_equity || baseEq);
+      const pnlFt = s.pnl_usd != null ? Number(s.pnl_usd) : Number((eqFt - baseEq).toFixed(2));
+      const roiFt = s.roi_pct != null ? Number(s.roi_pct) : Number(((pnlFt / baseEq) * 100).toFixed(2));
+      const floatPnl = liveTestnetPos ? Number(liveTestnetPos.floating_pnl || 0) : Number((liveOtherPos && liveOtherPos.floating_pnl) || 0);
+
+      // Historial combinado: Libro A cerrados + Fills reales Hyperliquid Testnet
+      const historyRows = [];
+      let runningBal = baseEq;
+      const laSorted = [...laClosed].sort((a, b) => String(a.exit_time || a.entry_time || '').localeCompare(String(b.exit_time || b.entry_time || '')));
+      laSorted.forEach(ct => {
+        const pnl = Number(ct.pnl_usd || 0);
+        runningBal = Number((runningBal + pnl).toFixed(2));
+        historyRows.push({
+          ts: ct.exit_time || ct.entry_time || '',
+          source: 'Libro A (0.1%)',
+          venue: ct.venue || (isCrypto ? 'HYPERLIQUID_L1_DEX' : 'MT5_ICMARKETS'),
+          symbol: ct.symbol || symAsset,
+          action: `${ct.direction || 'BUY'} · ${ct.exit_reason || 'CLOSE'}`,
+          lots: Number(ct.lots || 0),
+          entryPx: Number(ct.entry_price || 0),
+          exitPx: Number(ct.exit_price || 0),
+          fee: Number(ct.fees_usd || 0),
+          pnl: pnl,
+          cumBal: runningBal,
+          isTestnetReal: false,
+        });
+      });
+
+      const tnSorted = [...testnetFills].sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')));
+      let tnCumPnl = 0;
+      tnSorted.forEach(tf => {
+        const net = Number(tf.net_pnl_usd || 0);
+        tnCumPnl = Number((tnCumPnl + net).toFixed(2));
+        historyRows.push({
+          ts: tf.timestamp || '',
+          source: 'HL Testnet Real',
+          venue: 'HYPERLIQUID_TESTNET',
+          symbol: tf.symbol || symAsset,
+          action: tf.dir_label || tf.direction || 'FILL',
+          lots: Number(tf.lots || 0),
+          entryPx: Number(tf.price || 0),
+          exitPx: Number(tf.price || 0),
+          fee: Number(tf.fee_usd || 0),
+          pnl: net,
+          cumBal: Number((999.0 + tnCumPnl).toFixed(2)),
+          isTestnetReal: true,
+        });
+      });
+      historyRows.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+
+      // Curva cronológica: usar Libro A si tiene trades, o Testnet real si solo tiene Testnet fills
+      const curvePts = [];
+      let curveVal = 0.0;
+      let curveBase = baseEq;
+      const curveSrc = laSorted.length > 0 ? laSorted.map(x => ({ t: x.exit_time || x.entry_time, p: Number(x.pnl_usd || 0) })) : tnSorted.map(x => ({ t: x.timestamp, p: Number(x.net_pnl_usd || 0) }));
+      if (laSorted.length === 0 && tnSorted.length > 0) curveBase = 999.0;
+      curvePts.push({ label: 'Inicio', pnl: 0.0 });
+      curveSrc.forEach(pt => {
+        curveVal = Number((curveVal + pt.p).toFixed(2));
+        curvePts.push({ label: pt.t ? formatSpanishDateTime(pt.t) : '-', pnl: curveVal });
+      });
+
+      return {
+        s, stratId, symAsset, isCrypto, isProp,
+        magic: s.magic_number,
+        timeframe: s.timeframe || '1h',
+        family: s.family || s.macro_anchor || 'QUANT',
+        eqFt, pnlFt, roiFt, floatPnl,
+        wrFt: Number(s.win_rate || 0), btWr: Number(s.bt_wr || 0),
+        pfFt: Number(s.profit_factor || 0), btPf: Number(s.bt_pf || 0),
+        ddFt: Number(s.max_dd_pct || 0), btDd: Number(s.bt_max_dd || 0),
+        tradesCount: Number(s.trades || laClosed.length || 0),
+        activePos, liveTestnetPos, historyRows, curvePts, curveVal, curveBase,
+        testnetCount: testnetFills.length,
+      };
+    }
+
+    function renderIndivStrategyPanelInto(prefix, stratId) {
+      if (!stratId) return;
+      const prof = buildStrategyFtProfile(stratId);
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+      const isModal = (prefix === 'modal-ft-indiv');
+
+      setTxt(`${prefix}-desk-badge`, isModal ? (prof.isProp ? 'FONDEO PROP FIRM' : 'CAPITAL PROPIO') : `INSPECTOR INDIVIDUAL · ${prof.isProp ? 'FONDEO PROP FIRM' : 'CAPITAL PROPIO'}`);
+      setTxt(`${prefix}-meta-badges`, `${prof.stratId}${prof.magic ? ` · M#${prof.magic}` : ''} · ${prof.symAsset} (${prof.timeframe}) · ${prof.family} · ${prof.tradesCount} Trades FT${prof.testnetCount ? ` · ${prof.testnetCount} Fills Testnet` : ''}`);
+
+      setTxt(`${prefix}-kpi-eq`, `$${prof.eqFt.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`);
+      const pnlEl = document.getElementById(`${prefix}-kpi-pnl`);
+      if (pnlEl) {
+        const p = prof.pnlFt;
+        const r = prof.roiFt;
+        pnlEl.innerText = `${p > 0 ? '+$' : (p < 0 ? '-$' : '$')}${Math.abs(p).toFixed(2)} (${r > 0 ? '+' : ''}${r.toFixed(2)}%)`;
+        pnlEl.className = 'text-xs sm:text-sm font-bold font-mono tracking-tight truncate ' + signedColorClass(p);
+      }
+      const flEl = document.getElementById(`${prefix}-kpi-float`);
+      if (flEl) {
+        const f = prof.floatPnl;
+        flEl.innerText = `${f > 0 ? '+$' : (f < 0 ? '-$' : '$')}${Math.abs(f).toFixed(2)}`;
+        flEl.className = 'text-xs sm:text-sm font-bold font-mono tracking-tight truncate ' + signedColorClass(f);
+      }
+      setTxt(`${prefix}-kpi-wr`, `${prof.wrFt.toFixed(1)}% / ${prof.btWr.toFixed(1)}%`);
+      setTxt(`${prefix}-kpi-pf`, `${prof.pfFt.toFixed(2)} / ${prof.btPf.toFixed(2)}`);
+      const ddEl = document.getElementById(`${prefix}-kpi-dd`);
+      if (ddEl) {
+        ddEl.innerText = `${prof.ddFt.toFixed(2)}% / ${prof.btDd.toFixed(2)}%`;
+        ddEl.className = 'text-xs sm:text-sm font-bold font-mono tracking-tight truncate ' + (prof.ddFt > 0 ? 'text-[#B45309]' : 'text-[#6E6E73]');
+      }
+
+      const posBar = document.getElementById(`${prefix}-open-pos-bar`);
+      if (posBar) {
+        if (prof.activePos) {
+          const ap = prof.activePos;
+          const dir = String(ap.direction || ap.side || 'BUY').toUpperCase();
+          const sym = ap.symbol || prof.symAsset;
+          const ep = Number(ap.entry_price || 0);
+          const fp = Number(ap.floating_pnl || 0);
+          const lots = Number(ap.lots || 0);
+          const slTxt = ap.sl_price ? ` · SL $${Number(ap.sl_price).toFixed(2)}` : '';
+          const tpTxt = ap.tp_price ? ` · TP $${Number(ap.tp_price).toFixed(2)}` : '';
+          const ven = ap.venue || (prof.isCrypto ? 'HYPERLIQUID' : 'MT5 #53149480');
+          posBar.innerHTML = `
+            <span class="px-2.5 py-1 rounded-md ${dir.includes('BUY') || dir === 'LONG' ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]' : 'bg-rose-50 text-rose-700 border-rose-200'} border font-bold">
+              ● ${dir} ${lots} ${sym} @ $${ep.toLocaleString('en-US', {maximumFractionDigits: 4})}${slTxt}${tpTxt}
+            </span>
+            <span class="px-2 py-1 rounded-md border border-[#E5E5EA] bg-[#FFFFFF] font-bold ${signedColorClass(fp)}">Flotante: ${fp > 0 ? '+$' : (fp < 0 ? '-$' : '$')}${Math.abs(fp).toFixed(2)} · ${ven}</span>
+          `;
+        } else {
+          posBar.innerHTML = '<span class="px-2.5 py-1 rounded-md bg-[#EAE5DC] text-[#181A20] font-bold border border-[#DDD7CD]">NINGUNA (Flat / 100% Liquidez)</span>';
+        }
+      }
+
+      // Curva ApexCharts individual
+      const chartEl = document.getElementById(`${prefix}-strat-apexchart`);
+      const lastPnl = prof.curveVal;
+      const pct = prof.curveBase > 0 ? (lastPnl / prof.curveBase) * 100.0 : 0.0;
+      const badge = document.getElementById(`${prefix}-curve-badge`);
+      if (badge) {
+        badge.innerText = `${lastPnl > 0 ? '+$' : (lastPnl < 0 ? '-$' : '$')}${Math.abs(lastPnl).toFixed(2)} (${lastPnl > 0 ? '+' : ''}${pct.toFixed(3)}%)`;
+        badge.className = 'text-xs font-mono font-bold px-2.5 py-1 rounded border ' + (
+          lastPnl > 0 ? 'text-[#065F46] bg-[#ECFDF5] border-[#A7F3D0]' :
+          (lastPnl < 0 ? 'text-[#D70015] bg-[#FEF2F2] border-[#FECACA]' : 'text-[#6E6E73] bg-[#F2F2F7] border-[#E5E5EA]')
+        );
+      }
+      if (chartEl && typeof ApexCharts !== 'undefined') {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const lineColor = lastPnl > 0 ? '#10B981' : (lastPnl < 0 ? '#EF4444' : '#64748B');
+        const labelColor = isDark ? '#94A3B8' : '#6E6E73';
+        const gridColor = isDark ? '#242E42' : '#E5E5EA';
+        const opts = {
+          chart: { type: 'area', height: 210, background: 'transparent', toolbar: { show: false }, animations: { enabled: false } },
+          series: [{ name: `${prof.stratId} PnL Acum. ($ USD)`, data: prof.curvePts.map(x => x.pnl) }],
+          colors: [lineColor],
+          stroke: { curve: 'smooth', width: 2.2 },
+          fill: { type: 'gradient', gradient: { shadeIntensity: 1, opacityFrom: 0.28, opacityTo: 0.03, stops: [0, 100] } },
+          dataLabels: { enabled: false },
+          xaxis: { categories: prof.curvePts.map(x => x.label), labels: { style: { colors: labelColor, fontSize: '10px', fontFamily: 'monospace' }, hideOverlappingLabels: true }, axisBorder: { color: gridColor } },
+          yaxis: { labels: { style: { colors: labelColor, fontSize: '10px', fontFamily: 'monospace' }, formatter: v => (v > 0 ? '+$' : (v < 0 ? '-$' : '$')) + Math.abs(v).toFixed(0) } },
+          grid: { borderColor: gridColor, strokeDashArray: 3 },
+          tooltip: { theme: isDark ? 'dark' : 'light', y: { formatter: v => (v > 0 ? '+$' : (v < 0 ? '-$' : '$')) + Math.abs(v).toFixed(2) + ' USD' } }
+        };
+        if (indivChartInstances[prefix] && indivChartInstances[prefix]._mountEl !== chartEl) {
+          try { indivChartInstances[prefix].destroy(); } catch (e) {}
+          delete indivChartInstances[prefix];
+        }
+        if (indivChartInstances[prefix]) {
+          indivChartInstances[prefix].updateOptions(opts, true, true);
+        } else {
+          indivChartInstances[prefix] = new ApexCharts(chartEl, opts);
+          indivChartInstances[prefix]._mountEl = chartEl;
+          indivChartInstances[prefix].render();
+        }
+      }
+
+      // Tabla de operaciones individuales
+      const tbody = document.getElementById(`${prefix}-trades-tbody`);
+      if (tbody) {
+        if (!prof.historyRows.length) {
+          tbody.innerHTML = '<tr><td colspan="10" class="text-center py-6 text-[#6E6E73]">Sin operaciones cerradas ni fills registrados todavía para esta estrategia en Forward Test</td></tr>';
+        } else {
+          tbody.innerHTML = prof.historyRows.map(r => {
+            const tsEpoch = r.ts ? (Date.parse(r.ts) || 0) : 0;
+            return `
+            <tr class="hover:bg-[#FAFAFC] transition">
+              <td class="py-2 px-3 text-[#6E6E73]" data-sort-val="${tsEpoch}">${r.ts ? formatSpanishDateTime(r.ts) : '-'}</td>
+              <td class="py-2 px-3"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${r.isTestnetReal ? 'bg-amber-500/15 text-amber-700 border border-amber-500/30' : 'bg-[#EEF2FF] text-[#3C45A5] border border-[#C7D2FE]'}">${r.source}</span></td>
+              <td class="py-2 px-3 font-bold text-[#1D1D1F]">${r.symbol}</td>
+              <td class="py-2 px-3">${r.action}</td>
+              <td class="py-2 px-3 text-right" data-sort-val="${r.lots}">${r.lots.toFixed(4)}</td>
+              <td class="py-2 px-3 text-right" data-sort-val="${r.entryPx}">$${r.entryPx.toLocaleString('en-US', {maximumFractionDigits: 4})}</td>
+              <td class="py-2 px-3 text-right" data-sort-val="${r.exitPx}">$${r.exitPx.toLocaleString('en-US', {maximumFractionDigits: 4})}</td>
+              <td class="py-2 px-3 text-right text-[#6E6E73]" data-sort-val="${r.fee}">$${r.fee.toFixed(2)}</td>
+              <td class="py-2 px-3 text-right font-bold ${signedColorClass(r.pnl)}" data-sort-val="${r.pnl}">${r.pnl > 0 ? '+$' : (r.pnl < 0 ? '-$' : '$')}${Math.abs(r.pnl).toFixed(2)}</td>
+              <td class="py-2 px-3 text-right font-bold ${r.isTestnetReal ? signedColorClass(r.cumBal - 999.0) : signedColorClass(r.cumBal - 1000.0)}" data-sort-val="${r.cumBal}">$${r.cumBal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+            </tr>
+          `;
+          }).join('');
+        }
+      }
+    }
+
+    function setFtIndivFilter(mode) {
+      currentFtIndivFilter = mode;
+      ['ALL', 'ACTIVITY', 'CRYPTO', 'TRADFI'].forEach(k => {
+        const b = document.getElementById('ft-indiv-filter-' + k);
+        if (b) b.className = (k === mode) ? 'segmented-pill active' : 'segmented-pill';
+      });
+      populateFtIndividualSelector();
+    }
+
+    function onSelectFtIndividualStrategy(sid, syncOnly = false) {
+      if (!sid) return;
+      selectedFtIndivStrategyId = sid;
+      const sel = document.getElementById('ft-indiv-strat-select');
+      if (sel && sel.value !== sid) {
+        const hasOpt = Array.from(sel.options).some(o => o.value === sid);
+        if (hasOpt) sel.value = sid;
+      }
+      renderIndivStrategyPanelInto('ft-indiv', sid);
+    }
+
+    function populateFtIndividualSelector() {
+      const sel = document.getElementById('ft-indiv-strat-select');
+      if (!sel) return;
+      const isCap = (currentDeskMode === 'CAPITAL_PROPIO');
+      const pool = getAllFtStrategiesPool();
+      const filtered = pool.filter(s => {
+        const dm = String(s.desk_mode || s.branch || '').toUpperCase();
+        const isPropS = dm.startsWith('PROP') || dm.includes('PROP_FIRM') || dm.includes('FONDEO');
+        if (isCap && isPropS) return false;
+        if (!isCap && !isPropS) return false;
+        const asset = String(s.asset || s.symbol || '').toUpperCase();
+        const isCr = Boolean(s.is_crypto || ['BTC', 'ETH', 'SOL'].some(c => asset.includes(c)));
+        if (currentFtIndivFilter === 'CRYPTO' && !isCr) return false;
+        if (currentFtIndivFilter === 'TRADFI' && isCr) return false;
+        const hasAct = Number(s.trades || 0) > 0 || Boolean(s.open_position) || ['STRAT-20261024-028', 'CAP-20261107-001', 'CAP-20261107-002'].includes(s.strategy_id);
+        if (currentFtIndivFilter === 'ACTIVITY' && !hasAct) return false;
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        const aScore = (a.open_position ? 100 : 0) + Number(a.trades || 0) * 10 + (a.strategy_id === 'STRAT-20261024-028' ? 50 : 0);
+        const bScore = (b.open_position ? 100 : 0) + Number(b.trades || 0) * 10 + (b.strategy_id === 'STRAT-20261024-028' ? 50 : 0);
+        if (bScore !== aScore) return bScore - aScore;
+        return String(a.strategy_id || '').localeCompare(String(b.strategy_id || ''));
+      });
+
+      if (!filtered.length) {
+        sel.innerHTML = '<option value="">Sin estrategias en este filtro</option>';
+        return;
+      }
+
+      sel.innerHTML = filtered.map(s => {
+        const sid = s.strategy_id || s.id;
+        const tr = Number(s.trades || 0);
+        const roi = Number(s.roi_pct || 0);
+        const tag = s.open_position ? '● ABIERTA' : (tr > 0 ? `${tr} tr · ${roi > 0 ? '+' : ''}${roi.toFixed(2)}%` : '0 tr');
+        return `<option value="${sid}">${sid} · ${s.asset || s.symbol || ''} (${s.timeframe || '1h'}) [${tag}]</option>`;
+      }).join('');
+
+      const keepValid = selectedFtIndivStrategyId && filtered.some(s => (s.strategy_id || s.id) === selectedFtIndivStrategyId);
+      const chosen = keepValid ? selectedFtIndivStrategyId : (filtered[0].strategy_id || filtered[0].id);
+      selectedFtIndivStrategyId = chosen;
+      sel.value = chosen;
+      renderIndivStrategyPanelInto('ft-indiv', chosen);
     }
 
     let cachedLibroAMassiveData = null;
@@ -9026,6 +9502,7 @@
 
       renderLibroAMassiveCurve(data);
       renderLibroAMassiveTable();
+      populateFtIndividualSelector();
     }
 
     let laEquityChartInstance = null;
@@ -9056,7 +9533,7 @@
       });
 
       const lastPnl = seriesData[seriesData.length - 1] || 0.0;
-      const pct = (lastPnl / 1000000.0) * 100.0;
+      const pct = (lastPnl / 1000.0) * 100.0;
       const badge = document.getElementById('badge-la-chart-pnl');
       if (badge) {
         const sign = lastPnl > 0 ? '+' : (lastPnl < 0 ? '-' : '');
@@ -9088,7 +9565,7 @@
         yaxis: {
           labels: {
             style: { colors: labelColor, fontSize: '10px', fontFamily: 'monospace' },
-            formatter: v => (v >= 0 ? '+$' : '-$') + Math.abs(v).toFixed(0)
+            formatter: v => (v >= 0 ? '+$' : '-$') + Math.abs(v).toFixed(2)
           }
         },
         grid: { borderColor: gridColor, strokeDashArray: 3 },
@@ -9161,7 +9638,7 @@
               <span class="px-1.5 py-0.5 rounded ${isBuy ? 'bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]' : 'bg-rose-50 text-rose-700 border border-rose-200'} text-[10px] font-bold">
                 ● ${op.direction} ${op.lots} ${op.symbol} @ ${Number(op.entry_price || 0).toLocaleString('en-US', {maximumFractionDigits: 4})}
               </span>
-              <span class="text-[10px] text-[#6E6E73]">SL ${Number(op.sl_price || 0).toFixed(2)} / TP ${Number(op.tp_price || 0).toFixed(2)} · $${Number(op.risk_usd || 1000).toFixed(0)}${spreadStr}</span>
+              <span class="text-[10px] text-[#6E6E73]">SL ${Number(op.sl_price || 0).toFixed(2)} / TP ${Number(op.tp_price || 0).toFixed(2)} · $${Number(op.risk_usd || 1.0).toFixed(2)}${spreadStr}</span>
             </div>
           `;
         }
@@ -9189,7 +9666,7 @@
             <td class="py-2 px-3 text-right" data-sort-val="${ftPf}">${ftPf.toFixed(2)} <span class="text-[#6E6E73]">/ ${btPf.toFixed(2)}</span></td>
             <td class="py-2 px-3 text-right ${ftDd > 0 ? 'text-[#B45309]' : 'text-[#6E6E73]'}" data-sort-val="${ftDd}">${ftDd.toFixed(2)}% <span class="text-[#6E6E73]">/ ${btDd.toFixed(2)}%</span></td>
             <td class="py-2 px-3 text-right" data-sort-val="${ftRoi}">
-              <div class="font-bold ${signedColorClass(ftRoi)}">$${Number(s.equity || 1000000).toFixed(2)} (${ftRoi > 0 ? '+' : ''}${ftRoi.toFixed(2)}%)</div>
+              <div class="font-bold ${signedColorClass(ftRoi)}">$${Number(s.equity || 1000).toFixed(2)} (${ftRoi > 0 ? '+' : ''}${ftRoi.toFixed(2)}%)</div>
               <div class="text-[10px] text-[#6E6E73]">BT: +${btRoi.toFixed(2)}%</div>
             </td>
             <td class="py-2 px-3 text-center">

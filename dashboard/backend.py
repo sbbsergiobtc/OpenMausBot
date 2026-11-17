@@ -149,6 +149,43 @@ def set_kill_switch_status(payload: dict):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _load_live_crypto_state(default_state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Fuente única de verdad para la cuenta Hyperliquid (Testnet real si está conectada, fallback a account_state.json)."""
+    state: Dict[str, Any] = dict(default_state or {})
+    crypto_state_file = BASE_DIR / 'data/paper_trades/account_state.json'
+    if crypto_state_file.exists():
+        try:
+            with open(crypto_state_file, 'r', encoding='utf-8') as f:
+                state.update(json.load(f))
+        except Exception:
+            pass
+    try:
+        from jev.hl_testnet_client import get_testnet_state
+        hl_live = get_testnet_state(max_age_sec=10.0)
+        if isinstance(hl_live, dict) and hl_live.get('connected'):
+            state['balance'] = hl_live['balance']
+            state['equity'] = hl_live['equity']
+            state['withdrawable'] = hl_live.get('withdrawable', hl_live['equity'])
+            state['open_positions'] = hl_live['open_positions_count']
+            state['realized_pnl'] = round(hl_live['balance'] - 999.0, 2)
+            state['allocated_capital'] = 999.0
+            state['address'] = hl_live['address']
+            state['live_testnet'] = True
+            state['exchange'] = 'hyperliquid_testnet_live'
+            state['live_open_positions'] = list(hl_live.get('open_positions') or [])
+            state['testnet_fills'] = list(hl_live.get('recent_fills') or [])
+    except Exception:
+        pass
+    hl_sub_path = BASE_DIR / 'data/paper_trades/hl_subaccounts.json'
+    if hl_sub_path.exists():
+        try:
+            with open(hl_sub_path, 'r', encoding='utf-8') as f:
+                state['subaccounts_status'] = json.load(f)
+        except Exception:
+            pass
+    return state
+
+
 @app.get("/api/summary")
 def get_summary():
     pf_state_file = BASE_DIR / 'data/paper_trades/prop_firm_forward_test_state.json'
@@ -160,15 +197,8 @@ def get_summary():
         except Exception:
             pass
 
-    # Crypto Paper state
-    crypto_state_file = BASE_DIR / 'data/paper_trades/account_state.json'
-    crypto_state = {}
-    if crypto_state_file.exists():
-        try:
-            with open(crypto_state_file, 'r', encoding='utf-8') as f:
-                crypto_state = json.load(f)
-        except Exception:
-            pass
+    # Crypto Testnet / Paper state (fuente única)
+    crypto_state = _load_live_crypto_state()
 
     all_strats = get_strategies_list()
     approved = [s for s in all_strats if s.get('status') == 'APROBADA']
@@ -364,14 +394,7 @@ def get_accounts_catalog():
     fut_live = mt5_live.get('prop_firm_futures') or mt5_sync.get('prop_firm_futures') or {}
     la_live = mt5_live.get('libro_a_500k') or mt5_sync.get('libro_a_500k') or {}
 
-    hl_state_file = BASE_DIR / 'data/paper_trades/account_state.json'
-    hl_state = {}
-    if hl_state_file.exists():
-        try:
-            with open(hl_state_file, 'r', encoding='utf-8') as f:
-                hl_state = json.load(f)
-        except Exception:
-            pass
+    hl_state = _load_live_crypto_state()
 
     live_map = {
         str(cap_live.get('login', mt5_sync.get('account', '53138338'))): (
@@ -648,6 +671,29 @@ def get_notifications():
             pass
 
     notifications = []
+
+    # 0. Hyperliquid Testnet Subaccounts Unlocked ($100k volume reached)
+    hl_sub_file = BASE_DIR / 'data/paper_trades/hl_subaccounts.json'
+    if hl_sub_file.exists():
+        try:
+            with open(hl_sub_file, 'r', encoding='utf-8') as f:
+                hl_sub = json.load(f)
+            if hl_sub.get('unlocked'):
+                names = [str(s.get('name') or s.get('subAccountUser') or '') for s in (hl_sub.get('subaccounts') or [])]
+                notifications.append({
+                    "id": "NOTIF-HL-SUBACCOUNTS-01",
+                    "category": "HYPERLIQUID",
+                    "level": "SUCCESS",
+                    "title": "Subcuentas Hyperliquid Testnet Desbloqueadas ($100k Vol.)",
+                    "message": f"Objetivo de $100,000 de volumen alcanzado. Subcuentas activas: {', '.join([n for n in names if n]) or 'ALGROK_BTC, ALGROK_ETH, ALGROK_SOL'}",
+                    "timestamp": str(hl_sub.get('unlocked_at') or 'Reciente')[:19].replace('T', ' ') + ' UTC',
+                    "badge": "success",
+                    "target_tab": "forward",
+                    "target_selector": "#ft-hyperliquid-card",
+                    "target_label": "Forward Test · Hyperliquid"
+                })
+        except Exception:
+            pass
 
     # 1. Forward state notifications (Incubation Guardian & Drift Trigger)
     state_file = BASE_DIR / 'data/paper_trades/prop_firm_forward_test_state.json'
@@ -2699,8 +2745,6 @@ def calculate_market_schedules():
 @app.get("/api/telemetry")
 def get_telemetry():
     pf_state_file = BASE_DIR / "data/paper_trades/prop_firm_forward_test_state.json"
-    crypto_state_file = BASE_DIR / "data/paper_trades/account_state.json"
-
     live_broker = {}
     d = {}
     if pf_state_file.exists():
@@ -2710,14 +2754,7 @@ def get_telemetry():
                 live_broker = d.get("live_broker_sync", {})
         except Exception:
             pass
-
-    crypto_state = {}
-    if crypto_state_file.exists():
-        try:
-            with open(crypto_state_file, "r", encoding="utf-8") as f:
-                crypto_state = json.load(f)
-        except Exception:
-            pass
+    crypto_state = _load_live_crypto_state()
 
     # Consultar puente MT5 en tiempo real para las 3 cuentas (53138338 Cap Propio, 53138341 CFD Fondeo, 53138343 Futuros Fondeo)
     mt5_sum = _fetch_mt5_accounts_summary(timeout=2.0)
@@ -2927,6 +2964,18 @@ def _build_libro_a_massive_payload(mt5_summary: Optional[Dict[str, Any]] = None)
         open_pos = st.get('open_position')
         if isinstance(open_pos, dict):
             pos_venue = open_pos.get('venue') or venue
+            op_risk_raw = float(open_pos.get('risk_usd', 0.0) or 0.0)
+            op_lots_raw = float(open_pos.get('lots', 0.0) or 0.0)
+            if op_risk_raw > 50.0:
+                op_risk_1k = round(op_risk_raw / 1000.0, 2)
+                op_lots_1k = round(op_lots_raw / 1000.0, 6)
+            else:
+                op_risk_1k = round(op_risk_raw, 2)
+                op_lots_1k = round(op_lots_raw, 6)
+            open_pos_out = dict(open_pos)
+            open_pos_out['risk_usd'] = op_risk_1k
+            open_pos_out['lots'] = op_lots_1k
+            open_pos = open_pos_out
             open_positions.append({
                 'strategy_id': sid,
                 'magic_number': open_pos.get('magic_number') or magic,
@@ -2935,8 +2984,8 @@ def _build_libro_a_massive_payload(mt5_summary: Optional[Dict[str, Any]] = None)
                 'venue': pos_venue,
                 'desk_mode': desk_mode,
                 'direction': open_pos.get('direction', 'BUY'),
-                'lots': float(open_pos.get('lots', 0.0) or 0.0),
-                'risk_usd': float(open_pos.get('risk_usd', 0.0) or 0.0),
+                'lots': op_lots_1k,
+                'risk_usd': op_risk_1k,
                 'entry_price': float(open_pos.get('entry_price', 0.0) or 0.0),
                 'sl_price': float(open_pos.get('sl_price', 0.0) or 0.0),
                 'tp_price': float(open_pos.get('tp_price', 0.0) or 0.0),
@@ -2964,7 +3013,7 @@ def _build_libro_a_massive_payload(mt5_summary: Optional[Dict[str, Any]] = None)
             'win_rate': float(st.get('win_rate', 0.0) or 0.0),
             'profit_factor': float(st.get('profit_factor', 0.0) or 0.0),
             'max_dd_pct': float(st.get('max_dd_pct', 0.0) or 0.0),
-            'equity': float(st.get('equity', 1000000.0) or 1000000.0),
+            'equity': float(st.get('equity', 1000.0) or 1000.0),
             'pnl_usd': round(pnl_u, 2),
             'roi_pct': float(st.get('roi_pct', 0.0) or 0.0),
             'closed_trades': st.get('closed_trades', []),
@@ -2984,13 +3033,15 @@ def _build_libro_a_massive_payload(mt5_summary: Optional[Dict[str, Any]] = None)
         )
     )
 
+    raw_tr_risk = float(raw.get('current_tradfi_risk_usd') or 1.0)
+    raw_cr_risk = float(raw.get('current_crypto_risk_usd') or 1.0)
     return {
         'account_login': str(raw.get('account_login') or '53149480'),
         'mt5_account_info': mt5_info,
         'risk_pct': risk_pct,
         'crypto_pool_equity': round(crypto_eq, 2),
-        'current_tradfi_risk_usd': float(raw.get('current_tradfi_risk_usd') or round(mt5_eq * risk_pct, 2)),
-        'current_crypto_risk_usd': float(raw.get('current_crypto_risk_usd') or round(crypto_eq * risk_pct, 2)),
+        'current_tradfi_risk_usd': round(raw_tr_risk / 1000.0, 2) if raw_tr_risk > 50.0 else round(raw_tr_risk, 2),
+        'current_crypto_risk_usd': round(raw_cr_risk / 1000.0, 2) if raw_cr_risk > 50.0 else round(raw_cr_risk, 2),
         'last_run_utc': raw.get('last_run_utc'),
         'started_at': raw.get('started_at'),
         'summary': {
@@ -3114,25 +3165,19 @@ def get_forward_state(refresh: bool = False):
     except Exception:
         pass
 
-    # Sincronización en directo con Hyperliquid (Cripto)
-    crypto_state_file = BASE_DIR / 'data/paper_trades/account_state.json'
-    crypto_state = {
-        'balance': 1013.56,
-        'equity': 1013.56,
+    # Sincronización en directo con Hyperliquid (Cripto) - fuente única
+    crypto_state = _load_live_crypto_state({
+        'balance': 999.0,
+        'equity': 999.0,
         'open_positions': 0,
-        'realized_pnl': 13.56,
+        'realized_pnl': 0.0,
+        'allocated_capital': 999.0,
         'exchange': 'Hyperliquid Testnet'
-    }
-    if crypto_state_file.exists():
-        try:
-            with open(crypto_state_file, 'r', encoding='utf-8') as f:
-                crypto_state.update(json.load(f))
-        except Exception:
-            pass
+    })
+    hl_open_positions = list(crypto_state.pop('live_open_positions', []) or [])
 
-    hl_open_positions = []
     hl_pos_file = BASE_DIR / 'data/paper_trades/strat_028_position.json'
-    if hl_pos_file.exists():
+    if not hl_open_positions and hl_pos_file.exists():
         try:
             with open(hl_pos_file, 'r', encoding='utf-8') as f:
                 hl_p = json.load(f)
@@ -3261,16 +3306,19 @@ def get_forward_state(refresh: bool = False):
     pf_eod_dd_usd = round(max(0.0, pf_peak - cur_pf_eq), 2)
     pf_eod_dd_pct = round((pf_eod_dd_usd / pf_peak * 100.0), 2) if pf_peak > 0 else 0.0
 
+    hl_init_cap = float(crypto_state.get('allocated_capital', 1000.0) or 1000.0)
+    cp_init_tot = 1000.0 + hl_init_cap
     equity_curve.append({
         'timestamp': now_es.strftime('%Y-%m-%d %H:%M'),
         'label': 'Estado en Directo (MT5 + Hyperliquid)',
         'mt5_balance': cur_ic,
         'hl_balance': cur_hl,
+        'hl_initial': hl_init_cap,
         'pf_balance': cur_pf,
         'real_capital_total': round(cur_ic + cur_hl, 2),
         'consolidated_equity': round(cur_pf_eq + cp_live_eq, 2),
-        'pnl_real_usd': round((cur_ic - 1000.0) + (cur_hl - 1000.0), 2),
-        'pnl_pct': round(((cur_ic + cur_hl - 2000.0) / 2000.0) * 100.0, 3)
+        'pnl_real_usd': round((cur_ic - 1000.0) + (cur_hl - hl_init_cap), 2),
+        'pnl_pct': round(((cur_ic + cur_hl - cp_init_tot) / cp_init_tot) * 100.0, 3)
     })
 
     all_open_positions = mt5_open_positions + hl_open_positions
@@ -3304,6 +3352,8 @@ def get_forward_state(refresh: bool = False):
             'entry_time': lp.get('entry_time', ''),
             'venue': lp.get('venue', 'LIBRO_A'),
         })
+        risk_raw = float(lp.get('risk_usd', 0.0) or 0.0)
+        risk_1k = round(risk_raw / 1000.0, 2) if risk_raw > 50.0 else round(risk_raw, 2)
         la_orders.append({
             'timestamp': str(lp.get('entry_time') or '').replace('T', ' ')[:19] + ' UTC',
             'symbol': lp.get('symbol'),
@@ -3316,13 +3366,18 @@ def get_forward_state(refresh: bool = False):
             'status': 'OPEN',
             'floating_pnl': 0.0,
             'fee': 0.0,
-            'notes': f"Libro A 0.1% (${float(lp.get('risk_usd', 0.0)):.0f}) · {lp.get('venue')} · Magic #{lp.get('magic_number')}",
+            'notes': f"Libro A 0.1% (${risk_1k:.2f}) · {lp.get('venue')} · Magic #{lp.get('magic_number')}",
         })
     for l_str in la_payload.get('strategies', []):
         lsid = l_str.get('strategy_id')
         lmagic = l_str.get('magic_number')
         p_br = _resolve_la_branch(l_str.get('desk_mode'))
         for ct in l_str.get('closed_trades', [])[-5:]:
+            ct_pnl = float(ct.get('pnl_usd', 0.0) or 0.0)
+            ct_fee = float(ct.get('fees_usd', 0.0) or 0.0)
+            if abs(ct_pnl) > 50.0 or float(ct.get('risk_usd', 0.0) or 0.0) > 50.0:
+                ct_pnl = round(ct_pnl / 1000.0, 2)
+                ct_fee = round(ct_fee / 1000.0, 2)
             la_orders.append({
                 'timestamp': str(ct.get('exit_time') or ct.get('entry_time') or '').replace('T', ' ')[:19] + ' UTC',
                 'symbol': ct.get('symbol') or l_str.get('asset'),
@@ -3333,8 +3388,8 @@ def get_forward_state(refresh: bool = False):
                 'tp': float(ct.get('tp_price', 0.0) or 0.0) if ct.get('tp_price') else '-',
                 'sl': float(ct.get('sl_price', 0.0) or 0.0) if ct.get('sl_price') else '-',
                 'status': 'CLOSED',
-                'pnl': float(ct.get('pnl_usd', 0.0) or 0.0),
-                'fee': float(ct.get('fees_usd', 0.0) or 0.0),
+                'pnl': ct_pnl,
+                'fee': ct_fee,
                 'notes': f"Libro A {ct.get('exit_reason', 'CLOSE')} · Magic #{lmagic}",
             })
     la_orders.sort(key=lambda x: str(x.get('timestamp', '')), reverse=True)
@@ -3381,7 +3436,7 @@ def get_forward_state(refresh: bool = False):
                     'strategy_id': sid,
                     'id': sid,
                     'magic_number': la_s.get('magic_number') if la_s.get('magic_number') is not None else s.get('magic_number'),
-                    'book_a_equity': la_s.get('equity', s.get('book_a_equity', 1000000.0)),
+                    'book_a_equity': la_s.get('equity', s.get('book_a_equity', 1000.0)),
                     'book_a_roi_pct': la_s.get('roi_pct', s.get('book_a_roi_pct', 0.0)),
                     'book_a_trades': la_s.get('trades', s.get('book_a_trades', 0)),
                     'book_a_win_rate': la_s.get('win_rate', s.get('book_a_win_rate', 0.0)),
@@ -4209,6 +4264,9 @@ def get_trading_journal():
                             seen_hl_ids.add(str(tid))
                         pnl_v = float(t.get("pnl", t.get("pnl_usd", t.get("pnl_usdc", 0.0))))
                         fee_v = float(t.get("fees", t.get("fees_usd", 0.0)))
+                        if t.get("source") == "LIBRO_A_MASSIVE" and (abs(pnl_v) > 50.0 or float(t.get("size_usdc", 0.0) or 0.0) > 5000.0):
+                            pnl_v = round(pnl_v / 1000.0, 2)
+                            fee_v = round(fee_v / 1000.0, 2)
                         magic_s = f" · M#{t.get('magic_number')}" if t.get("magic_number") else ""
                         entries.append({
                             "timestamp": str(t.get("exit_time") or t.get("entry_time") or "").replace("T", " ")[:19],
@@ -4236,9 +4294,13 @@ def get_trading_journal():
                 if not isinstance(lst, dict):
                     continue
                 lmagic = lst.get("magic_number")
-                br_lbl = "FONDEO" if "PROP" in str(lst.get("desk_mode", "")).upper() else "CAPITAL PROPIO"
+                dm_u = str(lst.get("desk_mode", "")).upper()
+                br_lbl = "FONDEO" if (dm_u.startswith("PROP") or "PROP_FIRM" in dm_u or "FONDEO" in dm_u) else "CAPITAL PROPIO"
                 op = lst.get("open_position")
                 if isinstance(op, dict):
+                    op_risk = float(op.get("risk_usd", 1.0) or 1.0)
+                    if op_risk > 50.0:
+                        op_risk = round(op_risk / 1000.0, 2)
                     entries.append({
                         "timestamp": str(op.get("entry_time") or "").replace("T", " ")[:19],
                         "strategy": f"{lsid} · M#{lmagic} · {op.get('symbol', lst.get('asset', ''))}",
@@ -4247,7 +4309,7 @@ def get_trading_journal():
                         "exit_p": "-",
                         "gross_pnl": "-",
                         "fees": "$0.00",
-                        "net_pnl": f"Riesgo ${float(op.get('risk_usd', 1000.0)):.2f}",
+                        "net_pnl": f"Riesgo ${op_risk:.2f}",
                         "net_pnl_num": 0.0,
                         "branch": br_lbl,
                         "status": "OPEN_LIVE"
@@ -4258,6 +4320,9 @@ def get_trading_journal():
                         continue
                     pnl_v = float(ct.get("pnl_usd", 0.0) or 0.0)
                     fee_v = float(ct.get("fees_usd", 0.0) or 0.0)
+                    if abs(pnl_v) > 50.0 or float(ct.get("risk_usd", 0.0) or 0.0) > 50.0:
+                        pnl_v = round(pnl_v / 1000.0, 2)
+                        fee_v = round(fee_v / 1000.0, 2)
                     entries.append({
                         "timestamp": str(ct.get("exit_time") or ct.get("entry_time") or "").replace("T", " ")[:19],
                         "strategy": f"{lsid} · M#{ct.get('magic_number') or lmagic} · {ct.get('symbol', lst.get('asset', ''))}",
@@ -4476,7 +4541,8 @@ def get_forward_trades(branch: Optional[str] = None):
             for lsid, lst in (la_raw.get("strategies") or {}).items():
                 if not isinstance(lst, dict):
                     continue
-                br_val = "PROP_FIRM" if "PROP" in str(lst.get("desk_mode", "")).upper() else "CAPITAL_PROPIO"
+                dm_u = str(lst.get("desk_mode", "")).upper()
+                br_val = "PROP_FIRM" if (dm_u.startswith("PROP") or "PROP_FIRM" in dm_u or "FONDEO" in dm_u) else "CAPITAL_PROPIO"
                 for ct in lst.get("closed_trades", []):
                     tkt = ct.get("ticket")
                     if tkt and str(tkt) in seen_ft_ids:
@@ -4537,6 +4603,9 @@ def get_forward_trades(branch: Optional[str] = None):
 
         pnl = float(t.get("net_pnl_usd") or t.get("net_pnl_usdc") or t.get("net_pnl") or t.get("pnl_usd") or t.get("pnl_usdc") or t.get("pnl") or 0.0)
         fees = float(t.get("fees_usd") or t.get("total_fees") or t.get("fees") or 0.0)
+        if t.get("source") == "LIBRO_A_MASSIVE" and (abs(pnl) > 50.0 or float(t.get("size_usdc") or 0.0) > 5000.0 or float(t.get("risk_usd") or 0.0) > 50.0):
+            pnl = round(pnl / 1000.0, 2)
+            fees = round(fees / 1000.0, 2)
         
         strat = t.get("strategy") or t.get("strategy_id") or "STRAT-010"
         sym = t.get("symbol") or t.get("asset") or ("ETH/BTC" if "eth_leg" in t else "BTC")

@@ -21,11 +21,19 @@ from jev.libro_a_evaluator import (
     load_all_audited_strategies,
     evaluate_strategy_signal,
 )
+from jev.hl_testnet_client import (
+    get_testnet_state,
+    open_testnet_market,
+    close_testnet_market,
+    ensure_testnet_subaccounts,
+)
 
 MT5_URL = "http://127.0.0.1:8001"
 LIBRO_A_ACCOUNT = "53149480"
 RISK_PCT = 0.001  # 0.1% del equity vivo por trade (efecto compuesto)
 INITIAL_POOL_EQUITY = 1000000.0
+STRAT_VIRTUAL_BASE = 1000.0
+TESTNET_TITULAR_STRATS = {"STRAT-20261024-028", "CAP-20261107-001", "CAP-20261107-002"}
 STATE_PATH = "/root/AlgrokQuant/data/paper_trades/libro_a_massive_state.json"
 ORCH_PATH = "/root/AlgrokQuant/data/paper_trades/regime_orchestrator_state.json"
 PFT_PATH = "/root/AlgrokQuant/data/paper_trades/prop_firm_forward_test_state.json"
@@ -188,9 +196,10 @@ def _ensure_strat_entry(state, strat):
             "asset": strat["asset"],
             "timeframe": strat["timeframe"],
             "desk_mode": strat["desk_mode"],
-            "virtual_base": INITIAL_POOL_EQUITY,
-            "equity": INITIAL_POOL_EQUITY,
+            "virtual_base": STRAT_VIRTUAL_BASE,
+            "equity": STRAT_VIRTUAL_BASE,
             "pnl_usd": 0.0,
+            "pool_pnl_usd": 0.0,
             "roi_pct": 0.0,
             "trades": 0,
             "wins": 0,
@@ -199,7 +208,7 @@ def _ensure_strat_entry(state, strat):
             "gross_win": 0.0,
             "gross_loss": 0.0,
             "profit_factor": 0.0,
-            "peak_equity": INITIAL_POOL_EQUITY,
+            "peak_equity": STRAT_VIRTUAL_BASE,
             "max_dd_pct": 0.0,
             "open_position": None,
             "closed_trades": [],
@@ -215,17 +224,28 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_
     pos = entry["open_position"]
     if not pos:
         return
-    entry["trades"] += 1
-    entry["pnl_usd"] = round(entry["pnl_usd"] + pnl_usd, 2)
-    entry["equity"] = round(entry["virtual_base"] + entry["pnl_usd"], 2)
-    entry["roi_pct"] = round((entry["pnl_usd"] / entry["virtual_base"]) * 100.0, 2)
+    base_eq = float(entry.get("virtual_base") or STRAT_VIRTUAL_BASE)
+    if base_eq > 5000.0:
+        base_eq = STRAT_VIRTUAL_BASE
+        entry["virtual_base"] = STRAT_VIRTUAL_BASE
+    raw_risk = float(pos.get("risk_usd") or (INITIAL_POOL_EQUITY * RISK_PCT))
+    strat_risk = round(max(float(entry.get("equity") or base_eq) * RISK_PCT, 0.01), 4)
+    scale = strat_risk / max(raw_risk, 1e-6)
+    strat_pnl = round(float(pnl_usd) * scale, 2)
+    strat_fee = round(float(fees_usd or 0.0) * scale, 2)
 
-    if pnl_usd > 0:
+    entry["trades"] += 1
+    entry["pnl_usd"] = round(float(entry.get("pnl_usd") or 0.0) + strat_pnl, 2)
+    entry["pool_pnl_usd"] = round(float(entry.get("pool_pnl_usd") or 0.0) + float(pnl_usd), 2)
+    entry["equity"] = round(base_eq + entry["pnl_usd"], 2)
+    entry["roi_pct"] = round((entry["pnl_usd"] / base_eq) * 100.0, 2)
+
+    if strat_pnl > 0:
         entry["wins"] += 1
-        entry["gross_win"] = round(entry["gross_win"] + pnl_usd, 2)
+        entry["gross_win"] = round(float(entry.get("gross_win") or 0.0) + strat_pnl, 2)
     else:
         entry["losses"] += 1
-        entry["gross_loss"] = round(entry["gross_loss"] + abs(pnl_usd), 2)
+        entry["gross_loss"] = round(float(entry.get("gross_loss") or 0.0) + abs(strat_pnl), 2)
 
     entry["win_rate"] = round((entry["wins"] / entry["trades"]) * 100.0, 2) if entry["trades"] > 0 else 0.0
     if entry["gross_loss"] > 0:
@@ -233,13 +253,16 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_
     elif entry["gross_win"] > 0:
         entry["profit_factor"] = 99.0
 
-    if entry["equity"] > entry["peak_equity"]:
-        entry["peak_equity"] = entry["equity"]
-    dd = ((entry["peak_equity"] - entry["equity"]) / entry["peak_equity"]) * 100.0 if entry["peak_equity"] > 0 else 0.0
-    if dd > entry["max_dd_pct"]:
+    peak_eq = float(entry.get("peak_equity") or base_eq)
+    if peak_eq > 5000.0:
+        peak_eq = base_eq
+    if entry["equity"] > peak_eq:
+        peak_eq = entry["equity"]
+    entry["peak_equity"] = peak_eq
+    dd = ((peak_eq - entry["equity"]) / peak_eq) * 100.0 if peak_eq > 0 else 0.0
+    if dd > float(entry.get("max_dd_pct") or 0.0):
         entry["max_dd_pct"] = round(dd, 2)
 
-    risk_usd = float(pos.get("risk_usd") or (INITIAL_POOL_EQUITY * RISK_PCT))
     entry["closed_trades"].append({
         "direction": pos["direction"],
         "symbol": pos.get("symbol"),
@@ -251,10 +274,11 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_
         "tp_price": pos.get("tp_price"),
         "entry_time": pos["entry_time"],
         "exit_time": now_iso,
-        "risk_usd": round(risk_usd, 2),
-        "fees_usd": round(float(fees_usd or 0.0), 2),
-        "pnl_usd": round(pnl_usd, 2),
-        "r_mult": round(pnl_usd / max(risk_usd, 1e-6), 2),
+        "risk_usd": round(strat_risk, 2),
+        "fees_usd": strat_fee,
+        "pnl_usd": strat_pnl,
+        "pool_pnl_usd": round(float(pnl_usd), 2),
+        "r_mult": round(float(pnl_usd) / max(raw_risk, 1e-6), 2),
         "exit_reason": exit_reason,
         "ticket": pos.get("ticket"),
         "magic_number": entry.get("magic_number"),
@@ -298,10 +322,10 @@ def _apply_libro_a_to_item(item, la):
         if not isinstance(ind_b, dict):
             ind_b = {}
             item["individual_book"] = ind_b
-        ind_b["initial_balance"] = la.get("virtual_base", INITIAL_POOL_EQUITY)
+        ind_b["initial_balance"] = la.get("virtual_base", STRAT_VIRTUAL_BASE)
         ind_b["equity_usd"] = la["equity"]
         ind_b["current_equity"] = la["equity"]
-        ind_b["net_pnl_usd"] = la.get("pnl_usd", round(la["equity"] - la.get("virtual_base", INITIAL_POOL_EQUITY), 2))
+        ind_b["net_pnl_usd"] = la.get("pnl_usd", round(la["equity"] - la.get("virtual_base", STRAT_VIRTUAL_BASE), 2))
         ind_b["net_roi_pct"] = la["roi_pct"]
         ind_b["trades_count"] = la["trades"]
         ind_b["max_dd_pct"] = la.get("max_dd_pct", 0.0)
@@ -456,10 +480,16 @@ def run_cycle():
                     notional = qty * float(pos["entry_price"])
                     hl_taker_fee = round(max(notional * 0.0007, trade_risk * 0.04), 2)
                     pnl_usd = (raw_r * trade_risk) - hl_taker_fee
-                    state["crypto_pool_equity"] = round(float(state.get("crypto_pool_equity", INITIAL_POOL_EQUITY)) + pnl_usd, 2)
+                    _record_closed_trade(entry, exit_px, pnl_usd, reason, now_iso, fees_usd=hl_taker_fee)
+                    last_ct = entry["closed_trades"][-1] if entry.get("closed_trades") else {}
+                    strat_pnl = float(last_ct.get("pnl_usd", 0.0))
+                    state["crypto_pool_equity"] = round(float(state.get("crypto_pool_equity", INITIAL_POOL_EQUITY)) + strat_pnl, 2)
                     crypto_risk_usd = round(max(state["crypto_pool_equity"] * RISK_PCT, 1.0), 2)
                     state["current_crypto_risk_usd"] = crypto_risk_usd
-                    _record_closed_trade(entry, exit_px, pnl_usd, reason, now_iso, fees_usd=hl_taker_fee)
+                    scale_1k = float(last_ct.get("risk_usd", 1.0)) / max(trade_risk, 1e-6)
+                    if sid in TESTNET_TITULAR_STRATS:
+                        tn_close = close_testnet_market(asset, sz=pos.get("testnet_sz"))
+                        print(f"  [HL TESTNET CLOSE] {sid} ({asset}) -> {tn_close}")
                     _append_hl_trade_history({
                         "source": "LIBRO_A_MASSIVE",
                         "trade_id": pos.get("ticket"),
@@ -475,11 +505,12 @@ def run_cycle():
                         "exit_price": exit_px,
                         "sl_price": sl_p,
                         "tp_price": tp_p,
-                        "qty": qty,
-                        "size_usdc": round(notional, 2),
-                        "fees": hl_taker_fee,
-                        "pnl_usdc": round(pnl_usd, 2),
-                        "pnl_usd": round(pnl_usd, 2),
+                        "qty": round(qty * scale_1k, 6),
+                        "size_usdc": round(notional * scale_1k, 2),
+                        "fees": last_ct.get("fees_usd", round(hl_taker_fee * scale_1k, 2)),
+                        "pnl_usdc": last_ct.get("pnl_usd", round(pnl_usd * scale_1k, 2)),
+                        "pnl_usd": last_ct.get("pnl_usd", round(pnl_usd * scale_1k, 2)),
+                        "pool_pnl_usd": round(pnl_usd, 2),
                         "reason": reason,
                     })
                     closed_count += 1
@@ -518,12 +549,14 @@ def run_cycle():
                     })
                     if order_res.get("status") == "ok":
                         tkt = order_res.get("order") or order_res.get("deal")
+                        strat_open_risk = round(float(entry.get("equity") or STRAT_VIRTUAL_BASE) * RISK_PCT, 2)
                         entry["open_position"] = {
                             "direction": sig,
                             "symbol": mt5_sym,
                             "venue": "MT5_ICMARKETS",
                             "lots": lots,
-                            "risk_usd": tradfi_risk_usd,
+                            "risk_usd": strat_open_risk,
+                            "pool_risk_usd": tradfi_risk_usd,
                             "magic_number": magic,
                             "entry_price": px,
                             "sl_price": sl_p,
@@ -546,12 +579,16 @@ def run_cycle():
                 qty = round(crypto_risk_usd / max(sl_dist, 1e-6), 6)
                 magic = entry["magic_number"]
                 hl_order_id = f"HL-{magic}-{int(datetime.datetime.now(datetime.timezone.utc).timestamp())}"
+                strat_open_risk = round(float(entry.get("equity") or STRAT_VIRTUAL_BASE) * RISK_PCT, 2)
+                strat_lots = round(qty * (strat_open_risk / max(crypto_risk_usd, 1e-6)), 6)
                 entry["open_position"] = {
                     "direction": sig,
                     "symbol": f"{quote['coin']}-PERP",
                     "venue": "HYPERLIQUID_L1_DEX",
-                    "lots": qty,
-                    "risk_usd": crypto_risk_usd,
+                    "lots": strat_lots,
+                    "risk_usd": strat_open_risk,
+                    "pool_lots": qty,
+                    "pool_risk_usd": crypto_risk_usd,
                     "magic_number": magic,
                     "entry_price": round(exec_px, 6),
                     "sl_price": sl_p,
@@ -562,6 +599,14 @@ def run_cycle():
                     "ticket": hl_order_id,
                     "reason": sig_res["reason"],
                 }
+                if sid in TESTNET_TITULAR_STRATS:
+                    tn_open = open_testnet_market(asset, sig == "BUY", risk_usd=10.0, sl_dist=sl_dist, tp_dist=tp_dist)
+                    if tn_open.get("ok"):
+                        entry["open_position"]["testnet_oid"] = tn_open.get("oid")
+                        entry["open_position"]["testnet_sz"] = tn_open.get("total_sz")
+                        entry["open_position"]["testnet_sl_oid"] = tn_open.get("sl_oid")
+                        entry["open_position"]["testnet_tp_oid"] = tn_open.get("tp_oid")
+                    print(f"  [HL TESTNET OPEN] {sid} ({asset}) -> {tn_open}")
                 opened_count += 1
                 print(f"  [OPEN HL L1] {sid} (magic={magic}) -> {sig} {qty} {quote['coin']}-PERP @ {exec_px:.4f} (spread={quote['spread_bps']}bps) | SL={sl_p:.4f} TP={tp_p:.4f} | ID={hl_order_id}")
 
@@ -570,6 +615,31 @@ def run_cycle():
         json.dump(state, f, indent=2)
 
     sync_dashboard_states(state)
+    try:
+        tn_state = get_testnet_state(max_age_sec=0.0)
+        if isinstance(tn_state, dict) and tn_state.get("connected"):
+            acc_path = "/root/AlgrokQuant/data/paper_trades/account_state.json"
+            acc_data = {}
+            if os.path.exists(acc_path):
+                with open(acc_path, "r", encoding="utf-8") as f:
+                    acc_data = json.load(f)
+            acc_data["balance"] = tn_state["balance"]
+            acc_data["equity"] = tn_state["equity"]
+            acc_data["withdrawable"] = tn_state["withdrawable"]
+            acc_data["open_positions"] = tn_state["open_positions_count"]
+            acc_data["realized_pnl"] = round(tn_state["balance"] - 999.0, 2)
+            acc_data["allocated_capital"] = 999.0
+            acc_data["address"] = tn_state["address"]
+            acc_data["exchange"] = "hyperliquid_testnet_live"
+            acc_data["updated_at"] = now_iso
+            with open(acc_path, "w", encoding="utf-8") as f:
+                json.dump(acc_data, f, indent=2)
+    except Exception as e:
+        print(f"[WARN] HL Testnet state sync: {e}")
+    try:
+        ensure_testnet_subaccounts(min_interval_sec=0.0 if closed_count > 0 else 1800.0)
+    except Exception as e:
+        print(f"[WARN] HL Subaccounts check: {e}")
     print(f"[{now_iso}] Ciclo Libro A completado: {opened_count} abiertas, {closed_count} cerradas.")
 
 
