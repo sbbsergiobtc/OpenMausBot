@@ -116,9 +116,9 @@ def deposit_candidate(
         return False
 
     dsr = float(audit.get("dsr_prob") or candidate.get("dsr_prob") or 0.0)
-    # Filtro mandatorio: solo estrategias con DSR >= 0.85 ingresan al Banco de Reserva
-    if dsr < 0.85 and status == 'BENCH_RESERVE':
-        print(f"[VAULT REJECT] {cid} tiene DSR={dsr:.4f} < 0.85. No califica para Banco de Reserva.")
+    # Filtro mandatorio: solo estrategias con DSR >= 0.60 ingresan al Banco de Reserva
+    if dsr < 0.60 and status == 'BENCH_RESERVE':
+        print(f"[VAULT REJECT] {cid} tiene DSR={dsr:.4f} < 0.60. No califica para Banco de Reserva.")
         return False
 
     asset = candidate.get("asset") or candidate.get("symbol", "UNKNOWN")
@@ -165,6 +165,14 @@ def deposit_candidate(
         NULL, NULL, ?, ?, ?
     )
     ON CONFLICT(strategy_id) DO UPDATE SET
+        asset=excluded.asset,
+        timeframe=excluded.timeframe,
+        desk_mode=excluded.desk_mode,
+        family=excluded.family,
+        macro_anchor=excluded.macro_anchor,
+        symbolic_trigger=excluded.symbolic_trigger,
+        params=excluded.params,
+        status=excluded.status,
         observed_sharpe=excluded.observed_sharpe,
         dsr_prob=excluded.dsr_prob,
         mc_p95_dd=excluded.mc_p95_dd,

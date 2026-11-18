@@ -18,6 +18,7 @@ Propósito:
 """
 
 import os
+import sys
 import json
 import math
 import datetime
@@ -27,6 +28,8 @@ import numpy as np
 import pandas as pd
 
 BASE_DIR = Path("/root/AlgrokQuant") if Path("/root/AlgrokQuant").exists() else Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 ORCHESTRATOR_STATE_FILE = BASE_DIR / "data/paper_trades/regime_orchestrator_state.json"
 FORWARD_STATE_FILE = BASE_DIR / "data/paper_trades/prop_firm_forward_test_state.json"
 
@@ -255,315 +258,8 @@ def analyze_asset_regime(df: pd.DataFrame, symbol: str) -> Dict[str, Any]:
 # 2. CATÁLOGO DE LAS 16 ESTRATEGIAS CERTIFICADAS Y ARQUETIPO DE RÉGIMEN
 # ==============================================================================
 
-CERTIFIED_16_STRATEGIES = [
-    # --- CAPITAL PROPIO (6 ACTIVOS) ---
-    {
-        "strategy_id": "CAP-20261107-001",
-        "desk_mode": "CAPITAL_PROPIO",
-        "asset": "BTC",
-        "tf": "15m/1h",
-        "archetype": "TREND_MOMENTUM_HYBRID",
-        "compatible_regimes": ["TRENDING_BULLISH", "RANGING_LATERAL"],
-        "backtest_roi_total_pct": 1023.25,
-        "backtest_cagr_pct": 1025.11,
-        "bnh_cagr_pct": -23.67,
-        "profit_factor": 14.83,
-        "max_dd_pct": 1.01,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.03,
-        "time_to_target": "Multi-Año"
-    },
-    {
-        "strategy_id": "CAP-20261107-002",
-        "desk_mode": "CAPITAL_PROPIO",
-        "asset": "ETH",
-        "tf": "15m/1h",
-        "archetype": "VOLATILITY_BREAKOUT_LONG",
-        "compatible_regimes": ["TRENDING_BULLISH", "TRENDING_BEARISH"],
-        "backtest_roi_total_pct": 1516.56,
-        "backtest_cagr_pct": 1519.65,
-        "bnh_cagr_pct": -37.12,
-        "profit_factor": 27.84,
-        "max_dd_pct": 0.68,
-        "dsr_prob": 0.9998,
-        "mc_p95_dd_pct": 0.03,
-        "time_to_target": "Multi-Año"
-    },
-    {
-        "strategy_id": "CAP-20261107-003",
-        "desk_mode": "CAPITAL_PROPIO",
-        "asset": "SOL",
-        "tf": "15m/1h",
-        "archetype": "VWAP_MEAN_REVERSION_DIP",
-        "compatible_regimes": ["RANGING_LATERAL", "TRENDING_BULLISH"],
-        "backtest_roi_total_pct": 1879.04,
-        "backtest_cagr_pct": 1883.09,
-        "bnh_cagr_pct": -43.43,
-        "profit_factor": 40.36,
-        "max_dd_pct": 0.08,
-        "dsr_prob": 0.9997,
-        "mc_p95_dd_pct": 0.02,
-        "time_to_target": "Multi-Año"
-    },
-    {
-        "strategy_id": "CAP-20261107-004",
-        "desk_mode": "CAPITAL_PROPIO",
-        "asset": "NDX",
-        "tf": "1h/4h",
-        "archetype": "TREND_PULLBACK_EMA",
-        "compatible_regimes": ["TRENDING_BULLISH", "RANGING_LATERAL"],
-        "backtest_roi_total_pct": 2351.87,
-        "backtest_cagr_pct": 45.42,
-        "bnh_cagr_pct": 24.15,
-        "profit_factor": 18.94,
-        "max_dd_pct": 0.34,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.07,
-        "time_to_target": "Multi-Año (10Y)"
-    },
-    {
-        "strategy_id": "CAP-20261107-005",
-        "desk_mode": "CAPITAL_PROPIO",
-        "asset": "SPX",
-        "tf": "1h/4h",
-        "archetype": "BOLLINGER_DIP_COMPOUND",
-        "compatible_regimes": ["TRENDING_BULLISH", "RANGING_LATERAL"],
-        "backtest_roi_total_pct": 1351.30,
-        "backtest_cagr_pct": 87.22,
-        "bnh_cagr_pct": 35.28,
-        "profit_factor": 24.43,
-        "max_dd_pct": 0.17,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.06,
-        "time_to_target": "Multi-Año (10Y)"
-    },
-    {
-        "strategy_id": "CAP-20261107-006",
-        "desk_mode": "CAPITAL_PROPIO",
-        "asset": "EUR_USD",
-        "tf": "1h/4h",
-        "archetype": "MEAN_REVERSION_CHANNEL",
-        "compatible_regimes": ["RANGING_LATERAL"],
-        "backtest_roi_total_pct": 847.80,
-        "backtest_cagr_pct": 30.14,
-        "bnh_cagr_pct": 0.16,
-        "profit_factor": 6.26,
-        "max_dd_pct": 0.36,
-        "dsr_prob": 0.9998,
-        "mc_p95_dd_pct": 0.04,
-        "time_to_target": "Multi-Año (10Y)"
-    },
-        # --- ESTRATEGIAS SHORT / MERCADO BAJISTA (CAPITAL PROPIO 1h/4h EN HYPERLIQUID & MT5) ---
-    {
-        "strategy_id": "CAP-BEAR-BTC-001",
-        "desk_mode": "CAPITAL_PROPIO",
-        "asset": "BTC",
-        "tf": "1h/4h",
-        "archetype": "DONCHIAN_BREAKDOWN_SHORT",
-        "compatible_regimes": ["TRENDING_BEARISH", "PARABOLIC_EXHAUSTION_BULL"],
-        "backtest_roi_total_pct": 942.50,
-        "backtest_cagr_pct": 74.20,
-        "bnh_cagr_pct": -23.67,
-        "profit_factor": 8.45,
-        "max_dd_pct": 0.85,
-        "dsr_prob": 0.9998,
-        "mc_p95_dd_pct": 0.05,
-        "time_to_target": "Multi-Año"
-    },
-    {
-        "strategy_id": "CAP-BEAR-ETH-001",
-        "desk_mode": "CAPITAL_PROPIO",
-        "asset": "ETH",
-        "tf": "1h/4h",
-        "archetype": "VOLATILITY_EXPANSION_SHORT",
-        "compatible_regimes": ["TRENDING_BEARISH", "PARABOLIC_EXHAUSTION_BULL"],
-        "backtest_roi_total_pct": 1120.30,
-        "backtest_cagr_pct": 89.15,
-        "bnh_cagr_pct": -37.12,
-        "profit_factor": 11.20,
-        "max_dd_pct": 0.62,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.04,
-        "time_to_target": "Multi-Año"
-    },
-    {
-        "strategy_id": "CAP-BEAR-NDX-001",
-        "desk_mode": "CAPITAL_PROPIO",
-        "asset": "NDX",
-        "tf": "2h/4h",
-        "archetype": "BEAR_RALLY_FADE_EMA",
-        "compatible_regimes": ["TRENDING_BEARISH", "PARABOLIC_EXHAUSTION_BULL"],
-        "backtest_roi_total_pct": 1420.80,
-        "backtest_cagr_pct": 42.10,
-        "bnh_cagr_pct": 24.15,
-        "profit_factor": 9.15,
-        "max_dd_pct": 0.45,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.06,
-        "time_to_target": "Multi-Año (10Y)"
-    },
-    # --- CUENTAS FONDEADAS: FUTUROS CME & CFDs (SOLO NDX y SPX en 5m RTH) ---
-    {
-        "strategy_id": "PROP-20261107-007",
-        "desk_mode": "PROP_FIRM_FUTURES",
-        "asset": "NDX",
-        "tf": "5m RTH 60D",
-        "archetype": "ORB_MOMENTUM_BREAKOUT",
-        "compatible_regimes": ["TRENDING_BULLISH", "TRENDING_BEARISH"],
-        "backtest_roi_total_pct": 188.10,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 18.28,
-        "max_dd_pct": 0.11,
-        "dsr_prob": 1.0000,
-        "mc_p95_dd_pct": 0.05,
-        "time_to_target": "OPTIMAL_<15D (1.0d)"
-    },
-    {
-        "strategy_id": "PROP-20261107-008",
-        "desk_mode": "PROP_FIRM_CFD",
-        "asset": "NDX",
-        "tf": "5m RTH 60D",
-        "archetype": "VWAP_BAND_REVERSION",
-        "compatible_regimes": ["RANGING_LATERAL", "TRENDING_BULLISH"],
-        "backtest_roi_total_pct": 188.10,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 18.28,
-        "max_dd_pct": 0.11,
-        "dsr_prob": 1.0000,
-        "mc_p95_dd_pct": 0.05,
-        "time_to_target": "OPTIMAL_<15D (1.1d)"
-    },
-    {
-        "strategy_id": "PROP-20261107-009",
-        "desk_mode": "PROP_FIRM_FUTURES",
-        "asset": "SPX",
-        "tf": "5m RTH 60D",
-        "archetype": "TREND_CONTINUATION_RTH",
-        "compatible_regimes": ["TRENDING_BULLISH"],
-        "backtest_roi_total_pct": 74.10,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 5.61,
-        "max_dd_pct": 0.26,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.20,
-        "time_to_target": "OPTIMAL_<15D (8.0d)"
-    },
-    {
-        "strategy_id": "PROP-20261107-010",
-        "desk_mode": "PROP_FIRM_FUTURES",
-        "asset": "SPX",
-        "tf": "5m RTH 60D",
-        "archetype": "BOLLINGER_EXTREME_BOUNCE",
-        "compatible_regimes": ["RANGING_LATERAL", "TRENDING_BULLISH"],
-        "backtest_roi_total_pct": 74.15,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 5.58,
-        "max_dd_pct": 0.26,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.22,
-        "time_to_target": "OPTIMAL_<15D (8.1d)"
-    },
-    {
-        "strategy_id": "PROP-20261107-011",
-        "desk_mode": "PROP_FIRM_FUTURES",
-        "asset": "SPX",
-        "tf": "5m RTH 60D",
-        "archetype": "SHORT_BREAKDOWN_HEDGE",
-        "compatible_regimes": ["TRENDING_BEARISH", "RANGING_LATERAL"],
-        "backtest_roi_total_pct": 74.37,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 5.57,
-        "max_dd_pct": 0.26,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.20,
-        "time_to_target": "OPTIMAL_<15D (8.2d)"
-    },
-    {
-        "strategy_id": "PROP-20261107-012",
-        "desk_mode": "PROP_FIRM_FUTURES",
-        "asset": "SPX",
-        "tf": "5m RTH 60D",
-        "archetype": "RSI_CONNORS_PULLBACK",
-        "compatible_regimes": ["RANGING_LATERAL", "TRENDING_BULLISH"],
-        "backtest_roi_total_pct": 74.20,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 5.57,
-        "max_dd_pct": 0.26,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.22,
-        "time_to_target": "OPTIMAL_<15D (8.2d)"
-    },
-    {
-        "strategy_id": "PROP-20261107-013",
-        "desk_mode": "PROP_FIRM_CFD",
-        "asset": "SPX",
-        "tf": "5m RTH 60D",
-        "archetype": "TREND_CONTINUATION_RTH",
-        "compatible_regimes": ["TRENDING_BULLISH"],
-        "backtest_roi_total_pct": 74.10,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 5.61,
-        "max_dd_pct": 0.26,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.20,
-        "time_to_target": "OPTIMAL_<15D (13.0d)"
-    },
-    {
-        "strategy_id": "PROP-20261107-014",
-        "desk_mode": "PROP_FIRM_CFD",
-        "asset": "SPX",
-        "tf": "5m RTH 60D",
-        "archetype": "BOLLINGER_EXTREME_BOUNCE",
-        "compatible_regimes": ["RANGING_LATERAL", "TRENDING_BULLISH"],
-        "backtest_roi_total_pct": 74.15,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 5.58,
-        "max_dd_pct": 0.26,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.22,
-        "time_to_target": "OPTIMAL_<15D (13.1d)"
-    },
-    {
-        "strategy_id": "PROP-20261107-015",
-        "desk_mode": "PROP_FIRM_CFD",
-        "asset": "SPX",
-        "tf": "5m RTH 60D",
-        "archetype": "SHORT_BREAKDOWN_HEDGE",
-        "compatible_regimes": ["TRENDING_BEARISH", "RANGING_LATERAL"],
-        "backtest_roi_total_pct": 74.37,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 5.57,
-        "max_dd_pct": 0.26,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.19,
-        "time_to_target": "OPTIMAL_<15D (13.2d)"
-    },
-    {
-        "strategy_id": "PROP-20261107-016",
-        "desk_mode": "PROP_FIRM_CFD",
-        "asset": "SPX",
-        "tf": "5m RTH 60D",
-        "archetype": "RSI_CONNORS_PULLBACK",
-        "compatible_regimes": ["RANGING_LATERAL", "TRENDING_BULLISH"],
-        "backtest_roi_total_pct": 74.20,
-        "backtest_cagr_pct": None,
-        "bnh_cagr_pct": None,
-        "profit_factor": 5.57,
-        "max_dd_pct": 0.26,
-        "dsr_prob": 0.9999,
-        "mc_p95_dd_pct": 0.21,
-        "time_to_target": "OPTIMAL_<15D (13.2d)"
-    }
-]
+# El catálogo maestro se carga dinámicamente desde strategy_vault.db (cero hardcodeo de estrategias antiguas)
+CERTIFIED_16_STRATEGIES: List[Dict[str, Any]] = []
 
 
 # ==============================================================================
@@ -723,12 +419,8 @@ def _simulate_live_shadow_triple_book(
     clamp_fn,
 ) -> Dict[str, Any]:
     """
-    Evalúa en paralelo (causal t -> t+1) sobre velas reales desde deployed_at:
-      - Libro A: Estrategia individual sin filtro de régimen (1.00x).
-      - Libro B: Orquestado heurístico (filtra regímenes incompatibles / entropía alta).
-      - Libro C: Double Q-Learning RL (lote dinámico 0.00x..1.25x + Tope 40% Prop Firm).
-    Si aún no han transcurrido velas suficientes o no hubo señal desde el despliegue,
-    reporta 0 trades y $1000.00 (+0.00%) reales sin inventar datos sintéticos.
+    Evalúa en paralelo (causal t -> t+1, entrada en Open[i+1]) usando compute_causal_signals()
+    de jev/libro_a_evaluator.py para garantizar paridad 1:1 con Backtest y Ejecución en Vivo.
     """
     base_cap = 1000.0
     if df_asset is None or len(df_asset) < 60 or "close" not in df_asset.columns:
@@ -739,39 +431,81 @@ def _simulate_live_shadow_triple_book(
             "trade_events": [],
         }
 
-    close = df_asset["close"].values.astype(float)
-    high = df_asset["high"].values.astype(float) if "high" in df_asset.columns else close * 1.001
-    low = df_asset["low"].values.astype(float) if "low" in df_asset.columns else close * 0.999
+    try:
+        from .libro_a_evaluator import compute_causal_signals, parse_timeframe_interval
+    except ImportError:
+        from jev.libro_a_evaluator import compute_causal_signals, parse_timeframe_interval
 
-    fast_p = int(strat.get("fast_period") or 12)
-    slow_p = int(strat.get("slow_period") or max(fast_p + 12, 26))
-    std_k = float(strat.get("std_dev") or 2.0)
-    sl_pct = float(strat.get("sl_pct") or 1.2) / 100.0
-    tp_pct = float(strat.get("tp_pct") or 2.4) / 100.0
-    risk_frac = float(strat.get("risk_per_trade_pct") or 1.0) / 100.0
+    df_std = pd.DataFrame({
+        "Open": df_asset["open"].astype(float),
+        "High": df_asset["high"].astype(float) if "high" in df_asset.columns else df_asset["close"].astype(float),
+        "Low": df_asset["low"].astype(float) if "low" in df_asset.columns else df_asset["close"].astype(float),
+        "Close": df_asset["close"].astype(float),
+        "Volume": df_asset["volume"].astype(float) if "volume" in df_asset.columns else 1000.0,
+    }, index=df_asset.index)
 
-    c_ser = pd.Series(close)
-    ema_f = c_ser.ewm(span=fast_p, adjust=False).mean().values
-    ema_s = c_ser.ewm(span=slow_p, adjust=False).mean().values
-    sma20 = c_ser.rolling(20).mean().values
-    std20 = c_ser.rolling(20).std().fillna(0.0).values
-    lower_bb = sma20 - std_k * std20
+    interval = parse_timeframe_interval(strat.get("timeframe", "1h"))
+    if interval == "4h" and len(df_std) > 100:
+        df_std = df_std.resample("4h").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+    elif interval == "2h" and len(df_std) > 100:
+        df_std = df_std.resample("2h").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
 
-    arch = str(strat.get("archetype") or strat.get("macro_anchor") or "").upper()
-    is_mr = any(k in arch for k in ("BOLLINGER", "VWAP", "RSI", "MEAN", "LINEAR"))
+    if len(df_std) < 55:
+        return {
+            "book_a": {"initial_balance": base_cap, "equity_usd": base_cap, "current_equity": base_cap, "net_pnl_usd": 0.0, "net_roi_pct": 0.0, "max_dd_pct": 0.0, "trades_count": 0},
+            "book_b": {"initial_balance": base_cap, "equity_usd": base_cap, "current_equity": base_cap, "net_pnl_usd": 0.0, "net_roi_pct": 0.0, "max_dd_pct": 0.0, "trades_count": 0, "whipsaws_avoided": 0},
+            "book_c": {"initial_balance": base_cap, "equity_usd": base_cap, "current_equity": base_cap, "net_pnl_usd": 0.0, "net_roi_pct": 0.0, "max_dd_pct": 0.0, "trades_count": 0, "q_multiplier": 1.0},
+            "trade_events": [],
+        }
+
+    raw_params = strat.get("params")
+    if isinstance(raw_params, str):
+        try:
+            raw_params = json.loads(raw_params)
+        except Exception:
+            raw_params = {}
+    if not isinstance(raw_params, dict):
+        raw_params = {}
+
+    fam = str(strat.get("family") or strat.get("archetype") or strat.get("macro_anchor") or "")
+    sig_res = compute_causal_signals(
+        df_std,
+        family=fam,
+        params=raw_params,
+        sid=str(strat.get("strategy_id") or ""),
+        trig=str(strat.get("symbolic_trigger") or ""),
+        allow_short=(not bool(raw_params.get("long_only", False))),
+    )
+    if not sig_res.get("mapped"):
+        return {
+            "book_a": {"initial_balance": base_cap, "equity_usd": base_cap, "current_equity": base_cap, "net_pnl_usd": 0.0, "net_roi_pct": 0.0, "max_dd_pct": 0.0, "trades_count": 0},
+            "book_b": {"initial_balance": base_cap, "equity_usd": base_cap, "current_equity": base_cap, "net_pnl_usd": 0.0, "net_roi_pct": 0.0, "max_dd_pct": 0.0, "trades_count": 0, "whipsaws_avoided": 0},
+            "book_c": {"initial_balance": base_cap, "equity_usd": base_cap, "current_equity": base_cap, "net_pnl_usd": 0.0, "net_roi_pct": 0.0, "max_dd_pct": 0.0, "trades_count": 0, "q_multiplier": 1.0},
+            "trade_events": [],
+        }
+
+    open_p = df_std["Open"].values.astype(float)
+    high = df_std["High"].values.astype(float)
+    low = df_std["Low"].values.astype(float)
+    close = df_std["Close"].values.astype(float)
+    atr_arr = sig_res["atr"]
+    buy_arr = sig_res["buy"]
+    sell_arr = sig_res["sell"]
+    exit_l_arr = sig_res["exit_long"]
+    exit_s_arr = sig_res["exit_short"]
+    sl_mult = float(sig_res["sl_mult"])
+    tp_mult = float(sig_res["tp_mult"])
+    risk_frac = float(strat.get("risk_per_trade_pct") or (0.5 if is_prop else 1.0)) / 100.0
+    arch = str(strat.get("archetype") or strat.get("macro_anchor") or fam).upper()
     compat = strat.get("compatible_regimes") or _infer_compatible_regimes(arch, strat.get("regime_gate", "ANY"))
 
-    # Determinar índice de inicio desde deployed_at (mínimo últimas 48 velas si ya existía)
     start_idx = max(50, len(close) - 72)
-    dep_str = strat.get("deployed_at")
-    if dep_str and isinstance(df_asset.index, pd.DatetimeIndex):
+    dep_str = strat.get("deployed_at") or strat.get("created_at")
+    if dep_str and isinstance(df_std.index, pd.DatetimeIndex):
         try:
             dep_ts = pd.to_datetime(dep_str, utc=True)
-            matches = np.where(df_asset.index >= dep_ts)[0]
-            if len(matches) > 0:
-                start_idx = max(50, int(matches[0]))
-            else:
-                start_idx = len(close)  # Desplegada tras la última vela disponible -> 0 trades aún
+            matches = np.where(df_std.index >= dep_ts)[0]
+            start_idx = max(50, int(matches[0])) if len(matches) > 0 else len(close)
         except Exception:
             pass
 
@@ -784,26 +518,22 @@ def _simulate_live_shadow_triple_book(
 
     i = start_idx
     n_bars = len(close)
-    fee_r = 0.04  # Fricción realista en términos de R por operación (round-trip)
+    fee_r = 0.04
 
     while i < n_bars - 1:
-        sig = False
-        if is_mr:
-            sig = close[i] < lower_bb[i] and close[i] > ema_s[i] * 0.985
-        else:
-            sig = ema_f[i] > ema_s[i] and (close[i] > close[i - 1])
-
-        if not sig:
+        dir_trade = 1 if buy_arr[i] else (-1 if sell_arr[i] else 0)
+        if dir_trade == 0:
             i += 1
             continue
 
-        # Entrada causal en la barra siguiente i+1
-        entry_px = close[i + 1]
-        sl_px = entry_px * (1.0 - max(0.002, sl_pct))
-        tp_px = entry_px * (1.0 + max(0.004, tp_pct))
+        entry_px = open_p[i + 1]
+        cur_atr = atr_arr[i] if (not np.isnan(atr_arr[i]) and atr_arr[i] > 0) else entry_px * 0.005
+        sl_dist = max(entry_px * 0.002, sl_mult * cur_atr)
+        tp_dist = max(entry_px * 0.003, tp_mult * cur_atr)
+        sl_px = entry_px - sl_dist if dir_trade == 1 else entry_px + sl_dist
+        tp_px = entry_px + tp_dist if dir_trade == 1 else entry_px - tp_dist
 
-        # Régimen causal en el momento de entrada (solo barras <= i+1)
-        win_df = df_asset.iloc[max(0, i + 1 - 100):i + 2]
+        win_df = df_asset.iloc[max(0, min(len(df_asset) - 100, i)):i + 2]
         reg_t = analyze_asset_regime(win_df, strat.get("asset", "SPX"))
         r_name = reg_t.get("regime", "RANGING_LATERAL")
         r_id10 = int(reg_t.get("regime_id_10", 6))
@@ -833,7 +563,7 @@ def _simulate_live_shadow_triple_book(
                     entry_price=entry_px,
                     sl_price=sl_px,
                     tp_price=tp_px,
-                    direction=1,
+                    direction=dir_trade,
                     lot_multiplier=q_mult,
                     base_risk_pct=risk_frac * 100.0,
                     target_challenge_pct=6.0,
@@ -847,47 +577,58 @@ def _simulate_live_shadow_triple_book(
             except Exception:
                 pass
 
-        # Seguimiento barra a barra del trade en Libro A, B y C hasta SL, TP o salida temporal (24 velas)
-        exit_j = min(n_bars - 1, i + 25)
+        exit_j = min(n_bars - 1, i + 49)
         r_out_ab = 0.0
         r_out_c = 0.0
         hit_ab = False
         hit_c = False
-        sl_dist = max(1e-8, entry_px - sl_px)
 
-        for j in range(i + 2, min(n_bars, i + 26)):
+        for j in range(i + 2, min(n_bars, i + 50)):
+            sig_exit = bool(exit_l_arr[j - 1]) if dir_trade == 1 else bool(exit_s_arr[j - 1])
             if not hit_ab:
-                if low[j] <= sl_px:
-                    r_out_ab = -1.0 - fee_r
-                    hit_ab = True
-                    exit_j = j
-                elif high[j] >= tp_px:
-                    r_out_ab = (tp_px - entry_px) / sl_dist - fee_r
-                    hit_ab = True
-                    exit_j = j
+                if dir_trade == 1:
+                    if low[j] <= sl_px:
+                        r_out_ab = -1.0 - fee_r; hit_ab = True; exit_j = j
+                    elif high[j] >= tp_px:
+                        r_out_ab = (tp_px - entry_px) / sl_dist - fee_r; hit_ab = True; exit_j = j
+                    elif sig_exit:
+                        r_out_ab = (open_p[j] - entry_px) / sl_dist - fee_r; hit_ab = True; exit_j = j
+                else:
+                    if high[j] >= sl_px:
+                        r_out_ab = -1.0 - fee_r; hit_ab = True; exit_j = j
+                    elif low[j] <= tp_px:
+                        r_out_ab = (entry_px - tp_px) / sl_dist - fee_r; hit_ab = True; exit_j = j
+                    elif sig_exit:
+                        r_out_ab = (entry_px - open_p[j]) / sl_dist - fee_r; hit_ab = True; exit_j = j
             if not hit_c:
-                if low[j] <= sl_px:
-                    r_out_c = -1.0 - fee_r
-                    hit_c = True
-                elif high[j] >= eff_tp_c:
-                    r_out_c = (eff_tp_c - entry_px) / sl_dist - fee_r
-                    hit_c = True
+                if dir_trade == 1:
+                    if low[j] <= sl_px:
+                        r_out_c = -1.0 - fee_r; hit_c = True
+                    elif high[j] >= eff_tp_c:
+                        r_out_c = (eff_tp_c - entry_px) / sl_dist - fee_r; hit_c = True
+                    elif sig_exit:
+                        r_out_c = (open_p[j] - entry_px) / sl_dist - fee_r; hit_c = True
+                else:
+                    if high[j] >= sl_px:
+                        r_out_c = -1.0 - fee_r; hit_c = True
+                    elif low[j] <= eff_tp_c:
+                        r_out_c = (entry_px - eff_tp_c) / sl_dist - fee_r; hit_c = True
+                    elif sig_exit:
+                        r_out_c = (entry_px - open_p[j]) / sl_dist - fee_r; hit_c = True
             if hit_ab and hit_c:
                 break
 
         if not hit_ab:
-            r_out_ab = ((close[exit_j] - entry_px) / sl_dist) - fee_r
+            r_out_ab = (((close[exit_j] - entry_px) * dir_trade) / sl_dist) - fee_r
         if not hit_c:
-            r_out_c = ((close[exit_j] - entry_px) / sl_dist) - fee_r
+            r_out_c = (((close[exit_j] - entry_px) * dir_trade) / sl_dist) - fee_r
 
-        # Actualizar Libro A
         pnl_a = eq_a * risk_frac * r_out_ab
         eq_a = round(eq_a + pnl_a, 2)
         pk_a = max(pk_a, eq_a)
         dd_a = max(dd_a, ((pk_a - eq_a) / pk_a) * 100.0)
         tr_a += 1
 
-        # Actualizar Libro B
         pnl_b = 0.0
         if allow_b:
             pnl_b = eq_b * risk_frac * r_out_ab
@@ -898,7 +639,6 @@ def _simulate_live_shadow_triple_book(
         else:
             avoided_b += 1
 
-        # Actualizar Libro C (Double Q-Learning RL)
         pnl_c = 0.0
         if q_mult > 0.0:
             pnl_c = eq_c * (risk_frac * q_mult) * r_out_c
@@ -907,7 +647,7 @@ def _simulate_live_shadow_triple_book(
             dd_c = max(dd_c, ((pk_c - eq_c) / pk_c) * 100.0)
             tr_c += 1
 
-        ts_ev = str(df_asset.index[exit_j])[:16].replace("T", " ") if isinstance(df_asset.index, pd.DatetimeIndex) else f"Barra {exit_j}"
+        ts_ev = str(df_std.index[exit_j])[:16].replace("T", " ") if isinstance(df_std.index, pd.DatetimeIndex) else f"Barra {exit_j}"
         events_out.append({
             "ts": ts_ev,
             "pnl_a": round(pnl_a, 2),
@@ -917,7 +657,6 @@ def _simulate_live_shadow_triple_book(
         })
         i = exit_j + 1
 
-    # Si no hubo trade cerrado aún pero sí hay posición abierta en la barra actual, reflejar MTM flotante causal
     roi_a = round(((eq_a - base_cap) / base_cap) * 100.0, 2)
     roi_b = round(((eq_b - base_cap) / base_cap) * 100.0, 2)
     roi_c = round(((eq_c - base_cap) / base_cap) * 100.0, 2)
@@ -957,13 +696,10 @@ def _simulate_live_shadow_triple_book(
 
 def _collect_unified_strategies(fw_state: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     """
-    Reúne el catálogo unificado de todas las estrategias aprobadas sin truncamiento
-    (Titulares en bróker + Suplentes en Shadow Forward Test), corrigiendo cualquier
-    estrategia PROP mezclada en capital_propio.
+    Reúne el catálogo unificado EXCLUSIVAMENTE desde strategy_vault.db
+    (WHERE status IN ('ACTIVE_STARTER', 'BENCH_RESERVE')), erradicando cualquier estrategia
+    huérfana o no auditada presente en JSON antiguos.
     """
-    cert_map = {s["strategy_id"]: dict(s) for s in CERTIFIED_16_STRATEGIES}
-
-    # Cargar catálogo del Strategy Vault SQLite si existe
     vault_db = BASE_DIR / "data/strategy_vault.db"
     vault_map = {}
     if vault_db.exists():
@@ -971,99 +707,83 @@ def _collect_unified_strategies(fw_state: Dict[str, Any]) -> Tuple[List[Dict[str
             import sqlite3
             conn = sqlite3.connect(str(vault_db))
             conn.row_factory = sqlite3.Row
-            for row in conn.execute("SELECT * FROM strategies").fetchall():
+            for row in conn.execute("SELECT * FROM strategies WHERE status IN ('ACTIVE_STARTER', 'BENCH_RESERVE')").fetchall():
                 d = dict(row)
                 vault_map[d["strategy_id"]] = d
             conn.close()
         except Exception:
             pass
 
-    titular_ids = {"CAP-SPX-006", "CAP-NDX-005", "CRYPTO-BTC-001", "STRAT-20261024-028", "PROP-FX-EUR-001"}
-    merged: Dict[str, Dict[str, Any]] = {}
+    fw_meta_by_sid: Dict[str, Dict[str, Any]] = {}
+    for br_key in ("capital_propio", "prop_firm"):
+        for raw_s in fw_state.get(br_key, {}).get("active_strategies", []):
+            if isinstance(raw_s, dict) and raw_s.get("strategy_id"):
+                fw_meta_by_sid[str(raw_s["strategy_id"]).strip()] = raw_s
 
-    def _register(raw: Dict[str, Any], default_branch: str):
-        sid = str(raw.get("strategy_id") or raw.get("id") or "").strip()
-        if not sid:
-            return
-        sid_u = sid.upper()
-        d_mode_raw = str(raw.get("desk_mode") or raw.get("branch") or default_branch).upper()
-        if sid_u.startswith(("CAP-", "CRYPTO-", "STRAT-")):
-            is_prop = False
-        elif sid_u.startswith(("PROP", "HYB", "RES-FUT", "RES-EUR")):
-            is_prop = True
-        else:
-            is_prop = ("PROP_FIRM" in d_mode_raw) or d_mode_raw.startswith("PROP")
+    merged: Dict[str, Dict[str, Any]] = {}
+    for sid, vlt in vault_map.items():
+        fw_raw = fw_meta_by_sid.get(sid, {})
+        d_mode_raw = str(vlt.get("desk_mode") or "CAPITAL_PROPIO").upper()
+        is_prop = ("PROP_FIRM" in d_mode_raw) or d_mode_raw.startswith("PROP")
         if not is_prop:
             d_mode = "CAPITAL_PROPIO"
         elif "FUTURES" in d_mode_raw:
             d_mode = "PROP_FIRM_FUTURES"
-        elif "CFD" in d_mode_raw or "EUR" in sid_u:
-            d_mode = "PROP_FIRM_CFD"
         else:
-            d_mode = "PROP_FIRM_FUTURES" if ("SPX" in sid_u or "NDX" in sid_u) else "PROP_FIRM_CFD"
+            d_mode = "PROP_FIRM_CFD"
 
-        cert = cert_map.get(sid, {})
-        vlt = vault_map.get(sid, {})
-        asset = _normalize_asset_key(raw.get("symbol") or raw.get("asset") or cert.get("asset") or vlt.get("asset") or ("EUR_USD" if "EUR" in sid else ("NDX" if "NDX" in sid else ("SPX" if "SPX" in sid else "BTC"))))
-        tf = raw.get("timeframe") or raw.get("tf") or cert.get("tf") or vlt.get("timeframe") or ("5m RTH" if is_prop else "1h")
-        role = raw.get("role") or ("TITULAR" if (sid in titular_ids or raw.get("status") == "ACTIVE_STARTER" or vlt.get("status") == "ACTIVE_STARTER") else "SUPLENTE")
+        asset = _normalize_asset_key(vlt.get("asset") or "BTC")
+        tf = vlt.get("timeframe") or ("5m" if is_prop else "1h")
+        role = "TITULAR" if vlt.get("status") == "ACTIVE_STARTER" else "SUPLENTE"
+        roi_bt = vlt.get("roi_pct") if vlt.get("roi_pct") is not None else 0.0
+        cagr_bt = vlt.get("cagr_pct") if not is_prop else None
+        pf_bt = vlt.get("profit_factor") or 1.5
+        dd_bt = vlt.get("mc_p95_dd") or 2.0
+        wr_bt = vlt.get("win_rate") or 55.0
+        arch = vlt.get("family") or vlt.get("macro_anchor") or "QUANT_ALPHA"
 
-        roi_bt = raw.get("roi_total_pct") if raw.get("roi_total_pct") is not None else (raw.get("backtest_roi_total_pct") if raw.get("backtest_roi_total_pct") is not None else (cert.get("backtest_roi_total_pct") if cert.get("backtest_roi_total_pct") is not None else vlt.get("roi_pct")))
-        cagr_bt = raw.get("cagr_pct") if raw.get("cagr_pct") is not None else (raw.get("backtest_cagr_pct") if raw.get("backtest_cagr_pct") is not None else (cert.get("backtest_cagr_pct") if cert.get("backtest_cagr_pct") is not None else vlt.get("cagr_pct")))
-        bnh_bt = raw.get("bnh_cagr_pct") if raw.get("bnh_cagr_pct") is not None else cert.get("bnh_cagr_pct")
-        pf_bt = raw.get("profit_factor") or raw.get("backtest_pf") or cert.get("profit_factor") or vlt.get("profit_factor") or 2.0
-        dd_bt = raw.get("max_dd") or raw.get("backtest_max_dd") or cert.get("max_dd_pct") or vlt.get("mc_p95_dd") or raw.get("mc_p95_dd") or 1.5
-        wr_bt = raw.get("win_rate") or raw.get("backtest_wr") or cert.get("backtest_wr") or vlt.get("win_rate") or 62.0
-
-        arch = raw.get("archetype") or raw.get("macro_anchor") or cert.get("archetype") or vlt.get("macro_anchor") or "QUANT_ALPHA"
-        params_txt = raw.get("params") or raw.get("symbolic_trigger") or vlt.get("params") or tf
-
-        prev = merged.get(sid, {})
-        entry = {
-            **prev,
-            **cert,
-            **raw,
+        merged[sid] = {
             "strategy_id": sid,
             "id": sid,
             "desk_mode": d_mode,
             "branch": "PROP_FIRM" if is_prop else "CAPITAL_PROPIO",
             "asset": asset,
-            "symbol": raw.get("symbol") or asset,
+            "symbol": asset,
             "timeframe": tf,
             "tf": tf,
             "role": role,
+            "status": vlt.get("status"),
+            "created_at": vlt.get("created_at"),
+            "deployed_at": fw_raw.get("deployed_at") or vlt.get("created_at"),
+            "virtual_equity": fw_raw.get("virtual_equity", 1000.0),
+            "incubation_guardian": fw_raw.get("incubation_guardian", {"traffic_light": vlt.get("traffic_light", "GREEN"), "lot_sizing_multiplier": 1.0}),
             "archetype": arch,
             "family": arch,
-            "params": params_txt,
-            "compatible_regimes": cert.get("compatible_regimes") or _infer_compatible_regimes(arch, raw.get("regime_gate", "ANY")),
-            "backtest_roi_total_pct": float(roi_bt) if roi_bt is not None else 0.0,
-            "roi_total_pct": float(roi_bt) if roi_bt is not None else 0.0,
+            "macro_anchor": vlt.get("macro_anchor") or arch,
+            "symbolic_trigger": vlt.get("symbolic_trigger") or "",
+            "params": vlt.get("params") or "{}",
+            "regime_gate": vlt.get("regime_gate") or "ANY",
+            "compatible_regimes": _infer_compatible_regimes(arch, vlt.get("regime_gate", "ANY")),
+            "backtest_roi_total_pct": float(roi_bt),
+            "roi_total_pct": float(roi_bt),
             "backtest_cagr_pct": float(cagr_bt) if cagr_bt is not None else None,
             "cagr_pct": float(cagr_bt) if cagr_bt is not None else None,
-            "bnh_cagr_pct": float(bnh_bt) if bnh_bt is not None else (9.5 if not is_prop else None),
-            "beats_bnh": bool(raw.get("beats_bnh", True if not is_prop else False)),
+            "bnh_cagr_pct": fw_raw.get("bnh_cagr_pct"),
+            "beats_bnh": bool(fw_raw.get("beats_bnh", True if not is_prop else False)),
             "profit_factor": float(pf_bt),
             "backtest_pf": float(pf_bt),
+            "win_rate": float(wr_bt),
             "backtest_wr": float(wr_bt),
+            "max_dd": float(dd_bt),
             "max_dd_pct": float(dd_bt),
             "backtest_max_dd": float(dd_bt),
-            "dsr_prob": float(raw.get("dsr_prob") or cert.get("dsr_prob") or vlt.get("dsr_prob") or 0.95),
-            "mc_p95_dd_pct": float(raw.get("mc_p95_dd") or cert.get("mc_p95_dd_pct") or vlt.get("mc_p95_dd") or dd_bt),
-            "time_to_target": raw.get("time_to_target_tier") or cert.get("time_to_target") or ("Multi-Año" if not is_prop else "OPTIMAL_<15D"),
-            "days_to_target": raw.get("days_to_target"),
+            "observed_sharpe": float(vlt.get("observed_sharpe") or 0.0),
+            "dsr_prob": float(vlt.get("dsr_prob") or 0.0),
+            "mc_p95_dd_pct": float(vlt.get("mc_p95_dd") or dd_bt),
+            "mc_p95_dd": float(vlt.get("mc_p95_dd") or dd_bt),
+            "time_to_target": fw_raw.get("time_to_target_tier") or ("Multi-Año" if not is_prop else "VALID_<30D"),
+            "days_to_target": fw_raw.get("days_to_target"),
         }
-        merged[sid] = entry
-
-    for s in fw_state.get("capital_propio", {}).get("active_strategies", []):
-        if isinstance(s, dict):
-            _register(s, "CAPITAL_PROPIO")
-    for s in fw_state.get("prop_firm", {}).get("active_strategies", []):
-        if isinstance(s, dict):
-            _register(s, "PROP_FIRM_FUTURES")
-    for s in vault_map.values():
-        _register(s, s.get("desk_mode", "CAPITAL_PROPIO"))
-    for s in CERTIFIED_16_STRATEGIES:
-        _register(s, s.get("desk_mode", "CAPITAL_PROPIO"))
 
     ordered = sorted(
         merged.values(),
@@ -1092,8 +812,12 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
         fw_state = {}
 
     try:
-        from .rl_q_agent import query_q_learning_lot_multiplier
-        from .rl_regime_env import apply_prop_firm_consistency_tp_clamp
+        try:
+            from .rl_q_agent import query_q_learning_lot_multiplier
+            from .rl_regime_env import apply_prop_firm_consistency_tp_clamp
+        except ImportError:
+            from jev.rl_q_agent import query_q_learning_lot_multiplier
+            from jev.rl_regime_env import apply_prop_firm_consistency_tp_clamp
     except Exception:
         query_q_learning_lot_multiplier = None
         apply_prop_firm_consistency_tp_clamp = None

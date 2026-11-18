@@ -36,11 +36,12 @@ crypto_friction_policy:
   maker_fee_pct: 0.010
   slippage_model: "DYNAMIC_L2_DEPTH"
 
-# 4. REGLA DE CONSISTENCIA DEL 40% (PROP FIRMS)
+# 4. REGLA DE CONSISTENCIA DEL 40% Y ANTI-HEDGING (PROP FIRMS)
 consistency_policy:
   evaluation_stage_clamp_enabled: true
   max_single_trade_profit_pct_of_target: 40.0
   funded_stage_clamp_enabled: false  # Se desactiva automáticamente tras aprobar el challenge
+  allow_opposite_direction_same_account: false  # Prohibido abrir operaciones contrarias simultáneas en la misma cuenta o empresa de fondeo (CFDs o Futuros)
 
 # 5. LÍMITES DE CONCURRENCIA POR MESA
 portfolio_concurrency:

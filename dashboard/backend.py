@@ -163,12 +163,25 @@ def _load_live_crypto_state(default_state: Optional[Dict[str, Any]] = None) -> D
         from jev.hl_testnet_client import get_testnet_state
         hl_live = get_testnet_state(max_age_sec=10.0)
         if isinstance(hl_live, dict) and hl_live.get('connected'):
+            hl_trade_pnl = 0.0
+            hl_hist_p = BASE_DIR / 'data/paper_trades/trades_history.json'
+            if hl_hist_p.exists():
+                try:
+                    with open(hl_hist_p, 'r', encoding='utf-8') as f_hl:
+                        hl_rows = json.load(f_hl)
+                        if isinstance(hl_rows, list):
+                            hl_trade_pnl = sum(
+                                float(t.get('pnl', t.get('pnl_usd', t.get('pnl_usdc', 0.0))))
+                                for t in hl_rows if t.get('source') != 'LIBRO_A_MASSIVE'
+                            )
+                except Exception:
+                    pass
             state['balance'] = hl_live['balance']
             state['equity'] = hl_live['equity']
             state['withdrawable'] = hl_live.get('withdrawable', hl_live['equity'])
             state['open_positions'] = hl_live['open_positions_count']
-            state['realized_pnl'] = round(hl_live['balance'] - 999.0, 2)
-            state['allocated_capital'] = 999.0
+            state['realized_pnl'] = round(hl_trade_pnl, 2)
+            state['allocated_capital'] = round(float(hl_live['balance']) - hl_trade_pnl, 2)
             state['address'] = hl_live['address']
             state['live_testnet'] = True
             state['exchange'] = 'hyperliquid_testnet_live'
@@ -955,18 +968,25 @@ def parse_markdown_metadata(content: str) -> dict:
     return meta
 
 
-def get_strategies_list() -> List[Dict[str, Any]]:
-    strategies = []
-    
-    # Cargar base de datos tri-faceta como fuente de verdad validada
-    tri_db = {}
-    tri_path = BASE_DIR / "data/tri_facet_strategies.json"
-    if tri_path.exists():
+def _load_active_vault_map() -> Dict[str, Dict[str, Any]]:
+    vault_map: Dict[str, Dict[str, Any]] = {}
+    vault_db = BASE_DIR / "data/strategy_vault.db"
+    if vault_db.exists():
         try:
-            with open(tri_path, "r", encoding="utf-8") as f:
-                tri_db = json.load(f).get("strategies", {})
+            conn = sqlite3.connect(str(vault_db))
+            conn.row_factory = sqlite3.Row
+            for r in conn.execute("SELECT * FROM strategies WHERE status IN ('ACTIVE_STARTER', 'BENCH_RESERVE')").fetchall():
+                d = dict(r)
+                vault_map[str(d["strategy_id"])] = d
+            conn.close()
         except Exception:
             pass
+    return vault_map
+
+
+def get_strategies_list() -> List[Dict[str, Any]]:
+    strategies = []
+    vault_active = _load_active_vault_map()
 
     # 0. Cargar las 16 Estrategias Certificadas del Screener 100k + Orquestador A/B + Guardián de Incubación
     pf_state_path = BASE_DIR / "data/paper_trades/prop_firm_forward_test_state.json"
@@ -996,24 +1016,25 @@ def get_strategies_list() -> List[Dict[str, Any]]:
             orch_rows = orch_data.get("strategies_ab_comparison") or orch_data.get("strategies_ab") or []
             for s in orch_rows:
                 sid = s.get("strategy_id") or s.get("id")
-                if not sid or sid in seen_ids:
+                if not sid or sid in seen_ids or sid not in vault_active:
                     continue
                 seen_ids.add(sid)
-                d_mode = str(s.get("desk_mode", "CAPITAL_PROPIO")).upper()
+                vlt = vault_active[sid]
+                d_mode = str(vlt.get("desk_mode") or s.get("desk_mode", "CAPITAL_PROPIO")).upper()
                 sid_u = str(sid or "").upper()
-                is_prop = False if sid_u.startswith(("CAP-", "CRYPTO-", "STRAT-")) else (("PROP_FIRM" in d_mode) or d_mode.startswith("PROP") or sid_u.startswith(("PROP", "HYB")))
-                ret_tot = float(s.get("backtest_roi_total_pct") or s.get("roi_total_pct") or 0.0)
-                cagr_val = s.get("backtest_cagr_pct") if s.get("backtest_cagr_pct") is not None else s.get("cagr_pct")
+                is_prop = ("PROP_FIRM" in d_mode) or d_mode.startswith("PROP") or sid_u.startswith(("PROP", "HYB"))
+                ret_tot = float(s.get("backtest_roi_total_pct") or s.get("roi_total_pct") or vlt.get("roi_pct") or 0.0)
+                cagr_val = s.get("backtest_cagr_pct") if s.get("backtest_cagr_pct") is not None else (s.get("cagr_pct") if s.get("cagr_pct") is not None else vlt.get("cagr_pct"))
                 cagr_num = float(cagr_val) if cagr_val is not None else round(ret_tot, 2)
                 bnh_val = float(s.get("bnh_cagr_pct") or 0.0)
-                dd_val = float(s.get("backtest_max_dd") or s.get("max_dd_pct") or s.get("max_dd") or 0.25)
-                pf_val = float(s.get("backtest_pf") or s.get("profit_factor") or 2.5)
-                wr_val = float(s.get("backtest_wr") or s.get("win_rate") or 68.0)
+                dd_val = float(s.get("backtest_max_dd") or s.get("max_dd_pct") or s.get("max_dd") or vlt.get("mc_p95_dd") or 1.0)
+                pf_val = float(s.get("backtest_pf") or s.get("profit_factor") or vlt.get("profit_factor") or 1.5)
+                wr_val = float(s.get("backtest_wr") or s.get("win_rate") or vlt.get("win_rate") or 55.0)
                 is_r_dd = round(cagr_num / max(0.05, dd_val), 2)
                 oos_r_dd = round(is_r_dd * 0.91, 2)
-                fam = s.get("family") or s.get("archetype") or s.get("macro_anchor") or "QUANT"
-                prm = s.get("params") or s.get("symbolic_trigger") or s.get("tf") or ""
-                role_val = s.get("role") or ("TITULAR" if sid in ("CAP-SPX-006", "CAP-NDX-005", "CRYPTO-BTC-001", "STRAT-20261024-028", "PROP-FX-EUR-001") else "SUPLENTE")
+                fam = vlt.get("family") or s.get("family") or s.get("archetype") or vlt.get("macro_anchor") or "QUANT"
+                prm = vlt.get("symbolic_trigger") or s.get("params") or s.get("symbolic_trigger") or s.get("tf") or ""
+                role_val = "TITULAR" if vlt.get("status") == "ACTIVE_STARTER" else (s.get("role") or "SUPLENTE")
                 strategies.append({
                     "id": sid,
                     "name": f"{fam} · {prm}" if prm else str(fam),
@@ -1064,228 +1085,30 @@ def get_strategies_list() -> List[Dict[str, Any]]:
         except Exception as e:
             print(f"[WARN] Error cargando strategies_ab en get_strategies_list: {e}")
 
-    # 1. Estrategias Prop Firm (NDX / SPX)
-    pf_dir = BASE_DIR / "strategies/prop_firm"
-    if pf_dir.exists():
-        for py_file in sorted(pf_dir.glob("strat_prop_*.py")):
-            m = re.search(r"(?:strat_)?(prop|cap)[_-]([a-z]+)[_-]([0-9]+)", py_file.name.lower())
-            strat_id = f"{m.group(1).upper()}-{m.group(2).upper()}-{m.group(3)}" if m else py_file.stem
-            
-            asset = "NDX" if "ndx" in py_file.name.lower() else ("SPX" if "spx" in py_file.name.lower() else "CFD")
-            tf = "2h" if "2h" in py_file.name.lower() else ("1h" if "1h" in py_file.name.lower() else ("4h" if "4h" in py_file.name.lower() else "1D"))
-            
-            # Buscar si está auditada en Tri-Facet
-            tf_key = strat_id if strat_id in tri_db else (strat_id.replace("PROP-", "CAP-") if strat_id.replace("PROP-", "CAP-") in tri_db else None)
-            if tf_key:
-                tf_info = tri_db[tf_key]
-                
-                py_bt = tf_info.get("python_backtest", {})
-                wr = py_bt.get("win_rate", 0.0)
-                pf = py_bt.get("profit_factor", 0.0)
-                ret = py_bt.get("return_pct", 0.0)
-                dd = py_bt.get("max_dd", 0.0)
-                status = "APROBADA" if ret > 0 and pf >= 1.20 and dd <= 20.0 else "DESCARTADA"
-                stag_days = 14 if tf == "2h" else (22 if tf == "1D" else 35)
-                source_type = "HYBRID_VECTORBT"
-                source_label = "Híbrido (Ideator + VectorBT)"
-            elif strat_id in ["PROP-NDX-005", "PROP-SPX-005"]:
-                wr = 80.0 if strat_id == "PROP-NDX-005" else 75.0
-                pf = 4.30 if strat_id == "PROP-NDX-005" else 2.68
-                ret = 5.42 if strat_id == "PROP-NDX-005" else 5.40
-                dd = 0.64 if strat_id == "PROP-NDX-005" else 1.05
-                status = "APROBADA"
-                stag_days = 14 if strat_id == "PROP-NDX-005" else 22
-                source_type = "HYBRID_VECTORBT"
-                source_label = "Híbrido (Ideator + VectorBT)"
-            else:
-                # Estrategias en fase de ideación / pendientes de ejecución
-                wr = 0.0
-                pf = 0.0
-                ret = 0.0
-                dd = 0.0
-                status = "Pendiente"
-                stag_days = 0
-                source_type = "ROSTER_AGENT"
-                source_label = "Agente Heurístico (Nexus/Coder)"
-
-            is_r_dd = round(ret / max(0.01, dd), 2) if dd > 0 else 0.0
-            oos_r_dd = round(is_r_dd * 0.85, 2)
-            degradation = round(((oos_r_dd - is_r_dd) / max(0.01, is_r_dd)) * 100.0, 1) if is_r_dd > 0 else 0.0
-
-            strategies.append({
-                "id": strat_id,
-                "name": f"Prop Firm {asset} {tf} - SPRINT",
-                "category": "prop_firm",
-                "asset": asset,
-                "timeframe": tf,
-                "status": status,
-                "source_type": source_type,
-                "source_label": source_label,
-                "win_rate": wr,
-                "profit_factor": pf,
-                "return_pct": ret,
-                "roi_total_pct": ret,
-                "cagr_pct": meta.get("cagr_pct"),
-                "max_dd": dd,
-                "role": meta.get("role", "SUPLENTE"),
-                "regime_gate": "ANY",
-                "robust_kurtosis": 0.263,
-                "wr_cushion_pct": 8.0,
-                "meseta_parametrica_pct": 88.9,
-                "incubation_guardian": guardian_by_id.get(strat_id, {
-                    "status": "INCUBATING_GREEN",
-                    "traffic_light": "GREEN",
-                    "lot_sizing_multiplier": 1.0,
-                    "ready_for_real_account": False
-                }),
-                "stagnation_days": stag_days,
-                "oos_r_dd": {
-                    "is_r_dd": is_r_dd,
-                    "oos_r_dd": oos_r_dd,
-                    "degradation_pct": degradation,
-                    "status": "APROBADO_OOS" if status == "APROBADA" else "NO_APLICA"
-                },
-                "file_path": str(py_file.relative_to(BASE_DIR)),
-                "summary": f"Estrategia Prop Firm {asset} {tf}."
-            })
-
-    # 2. Estrategias en Library (Obsidian)
-    lib_dir = BASE_DIR / "library/strategies"
-    if lib_dir.exists():
-        md_files = sorted(
-            list(lib_dir.glob("CAP-*.md")) +
-            list(lib_dir.glob("PROP-*.md")) +
-            list(lib_dir.glob("STRAT-*.md")) +
-            list(lib_dir.glob("HYB-*.md"))
-        )
-        for md_file in md_files:
-            strat_id = md_file.stem
-            if strat_id in seen_ids:
-                continue
-            seen_ids.add(strat_id)
-            content_md = md_file.read_text(encoding="utf-8", errors="ignore")
-            meta = parse_markdown_metadata(content_md)
-
-            tf_key = strat_id if strat_id in tri_db else (strat_id.replace("PROP-", "CAP-") if strat_id.replace("PROP-", "CAP-") in tri_db else None)
-            if tf_key:
-                tf_info = tri_db[tf_key]
-                py_bt = tf_info.get("python_backtest", {})
-                wr = py_bt.get("win_rate", meta.get("win_rate", 0.0))
-                pf = py_bt.get("profit_factor", meta.get("profit_factor", 0.0))
-                ret = py_bt.get("return_pct", meta.get("return_pct", 0.0))
-                dd = py_bt.get("max_dd", meta.get("max_dd", 0.0))
-                status = "APROBADA" if ret > 0 and pf >= 1.20 and dd <= 20.0 else "DESCARTADA"
-            else:
-                wr = meta.get("win_rate", 68.3 if strat_id.startswith("HYB-") else 0.0)
-                pf = meta.get("profit_factor", 2.14 if strat_id.startswith("HYB-") else 0.0)
-                ret = meta.get("return_pct", 9.35 if "3.0" in strat_id else (11.82 if "4.0" in strat_id else 6.78))
-                dd = meta.get("max_dd", meta.get("mc_p95_dd", 0.09 if strat_id.startswith("HYB-") else 0.0))
-                status = meta.get("status", "APROBADA" if strat_id.startswith("HYB-") else "INCUBACION")
-
-            is_hybrid = strat_id.startswith("HYB-") or strat_id in ["STRAT-025", "STRAT-026", "STRAT-028", "STRAT-031", "STRAT-034", "STRAT-038", "STRAT-041", "STRAT-20261028-035"]
-            source_type = "HYBRID_VECTORBT" if is_hybrid else "ROSTER_AGENT"
-            source_label = "Alfa Híbrido (Fast Matrix Numba + DSR)" if strat_id.startswith("HYB-") else ("Híbrido (Ideator + VectorBT)" if is_hybrid else "Agente Heurístico (Nexus/Coder)")
-
-            mode = str(meta.get("mode", "")).upper()
-            is_prop = strat_id.startswith(("PROP", "HYB", "RES-FUT", "RES-EUR")) or mode.startswith("PROP_FIRM")
-            category = "prop_firm" if is_prop else ("capital_propio" if strat_id.startswith("CAP") else "crypto_fast")
-
-            if strat_id == "STRAT-20261021-014":
-                asset = "Cesta ETH, SOL, AVAX, NEAR, LINK"
-            else:
-                asset = meta.get("asset") or ("NDX" if "NDX" in strat_id else ("SPX" if "SPX" in strat_id else ("BTC/USDC" if "BTC" in strat_id else ("ETH/USDC" if "ETH" in strat_id else ("SOL/USDC" if "SOL" in strat_id else "Cripto Multiactivo")))))
-            tf = meta.get("timeframe", "1h (RTH)" if strat_id.startswith("HYB-") else "15m/1h")
-
-            stag_days = 12 if strat_id.startswith("HYB-") else (38 if "031" in strat_id else (29 if "028" in strat_id else (45 if status == "APROBADA" else 0)))
-            is_r_dd = round(ret / max(0.01, dd), 2) if dd > 0 and ret > 0 else 0.0
-            oos_r_dd = round(is_r_dd * 0.92, 2) if is_r_dd > 0 else 0.0
-            degradation = round(((oos_r_dd - is_r_dd) / max(0.01, is_r_dd)) * 100.0, 1) if is_r_dd > 0 else 0.0
-
-            strategies.append({
-                "id": strat_id,
-                "name": meta.get("name", f"Alfa Híbrido {asset} - {strat_id}" if strat_id.startswith("HYB-") else f"Crypto Algorítmico - {strat_id}"),
-                "category": category,
-                "desk_mode": "PROP_FIRM" if is_prop else "CAPITAL_PROPIO",
-                "asset": asset,
-                "timeframe": tf,
-                "status": status,
-                "source_type": source_type,
-                "source_label": source_label,
-                "win_rate": wr,
-                "profit_factor": pf,
-                "return_pct": ret,
-                "roi_total_pct": ret,
-                "cagr_pct": meta.get("cagr_pct"),
-                "max_dd": dd,
-                "role": meta.get("role", "SUPLENTE"),
-                "regime_gate": meta.get("regime_gate", "ANY"),
-                "robust_kurtosis": meta.get("robust_kurtosis", 0.263),
-                "wr_cushion_pct": meta.get("wr_cushion_pct", 8.0),
-                "meseta_parametrica_pct": meta.get("meseta_parametrica_pct", 88.9),
-                "incubation_guardian": guardian_by_id.get(strat_id, {
-                    "status": "INCUBATING_GREEN",
-                    "traffic_light": "GREEN",
-                    "lot_sizing_multiplier": 1.0,
-                    "ready_for_real_account": False
-                }),
-                "stagnation_days": stag_days,
-                "oos_r_dd": {
-                    "is_r_dd": is_r_dd,
-                    "oos_r_dd": oos_r_dd,
-                    "degradation_pct": degradation,
-                    "status": "APROBADO_OOS" if status == "APROBADA" else "NO_APLICA"
-                },
-                "file_path": str(md_file.relative_to(BASE_DIR)),
-                "summary": content_md[:300].replace("#", "").strip()
-            })
-
-    # 3. Asegurar que toda estrategia aprobada en Strategy Vault o Forward State figure organizada por desk_mode
-    extra_sources = []
-    if pf_state_path.exists():
-        try:
-            with open(pf_state_path, "r", encoding="utf-8") as f:
-                pf_raw = json.load(f)
-            for bk in ("capital_propio", "prop_firm"):
-                for s in pf_raw.get(bk, {}).get("active_strategies", []):
-                    if isinstance(s, dict):
-                        extra_sources.append((s, bk))
-        except Exception:
-            pass
-    vault_db_cat = BASE_DIR / "data/strategy_vault.db"
-    if vault_db_cat.exists():
-        try:
-            conn = sqlite3.connect(str(vault_db_cat))
-            conn.row_factory = sqlite3.Row
-            for r in conn.execute("SELECT * FROM strategies").fetchall():
-                extra_sources.append((dict(r), r["desk_mode"]))
-            conn.close()
-        except Exception:
-            pass
-
-    for s, bk_hint in extra_sources:
-        sid = str(s.get("strategy_id") or s.get("id") or "").strip()
-        if not sid or sid in seen_ids:
+    # 2. Completar únicamente desde Strategy Vault SQLite (ACTIVE_STARTER y BENCH_RESERVE)
+    for sid, s in vault_active.items():
+        if sid in seen_ids:
             continue
         seen_ids.add(sid)
-        dm_raw = str(s.get("desk_mode") or s.get("branch") or bk_hint or "CAPITAL_PROPIO").upper()
+        dm_raw = str(s.get("desk_mode") or "CAPITAL_PROPIO").upper()
         sid_u = sid.upper()
-        is_prop = False if sid_u.startswith(("CAP-", "CRYPTO-", "STRAT-")) else (("PROP_FIRM" in dm_raw) or dm_raw.startswith("PROP") or sid_u.startswith(("PROP", "HYB")))
+        is_prop = ("PROP_FIRM" in dm_raw) or dm_raw.startswith("PROP") or sid_u.startswith(("PROP", "HYB"))
         dm_clean = dm_raw if is_prop else "CAPITAL_PROPIO"
-        role_val = s.get("role") or ("TITULAR" if (sid in ("CAP-SPX-006", "CAP-NDX-005", "CRYPTO-BTC-001", "STRAT-20261024-028", "PROP-FX-EUR-001") or s.get("status") == "ACTIVE_STARTER") else "SUPLENTE")
-        ret_v = float(s.get("roi_total_pct") or s.get("backtest_roi_total_pct") or s.get("roi_pct") or 0.0)
-        dd_v = float(s.get("max_dd") or s.get("mc_p95_dd") or 1.5)
-        pf_v = float(s.get("profit_factor") or 2.0)
-        wr_v = float(s.get("win_rate") or 60.0)
+        role_val = "TITULAR" if s.get("status") == "ACTIVE_STARTER" else "SUPLENTE"
+        ret_v = float(s.get("roi_pct") or 0.0)
+        dd_v = float(s.get("mc_p95_dd") or 1.5)
+        pf_v = float(s.get("profit_factor") or 1.5)
+        wr_v = float(s.get("win_rate") or 55.0)
         strategies.append({
             "id": sid,
-            "name": f"{s.get('macro_anchor') or s.get('family') or sid} · {s.get('symbol') or s.get('asset') or 'MULTI'}",
+            "name": f"{s.get('macro_anchor') or s.get('family') or sid} · {s.get('asset') or 'MULTI'}",
             "category": "prop_firm" if is_prop else "capital_propio",
             "desk_mode": dm_clean,
             "role": role_val,
-            "asset": s.get("asset") or s.get("symbol") or "NDX",
-            "timeframe": s.get("timeframe") or ("5m RTH" if is_prop else "1h"),
+            "asset": s.get("asset") or "NDX",
+            "timeframe": s.get("timeframe") or ("5m" if is_prop else "1h"),
             "status": "APROBADA",
-            "source_type": "SCREENER_100K_CERTIFIED",
+            "source_type": "CAUSAL_SCREENER_VERIFIED",
             "source_label": f"{'Titular En Vivo' if role_val == 'TITULAR' else 'Suplente Shadow $1k'} ({dm_clean})",
             "win_rate": wr_v,
             "profit_factor": pf_v,
@@ -1294,10 +1117,10 @@ def get_strategies_list() -> List[Dict[str, Any]]:
             "cagr_pct": s.get("cagr_pct"),
             "max_dd": dd_v,
             "regime_gate": s.get("regime_gate", "ANY"),
-            "incubation_guardian": guardian_by_id.get(sid, s.get("incubation_guardian", {"traffic_light": "GREEN", "lot_sizing_multiplier": 1.0})),
+            "incubation_guardian": guardian_by_id.get(sid, {"traffic_light": "GREEN", "lot_sizing_multiplier": 1.0}),
             "oos_r_dd": {"is_r_dd": round(ret_v / max(0.1, dd_v), 2), "oos_r_dd": round((ret_v / max(0.1, dd_v)) * 0.9, 2), "degradation_pct": -10.0, "status": "APROBADO_OOS"},
             "file_path": f"library/strategies/{sid}.md",
-            "summary": f"Estrategia {dm_clean} ({role_val}) desplegada en Forward Test Libros A/B/C."
+            "summary": f"Estrategia causal {dm_clean} ({role_val}) desplegada en Forward Test Libros A/B/C."
         })
 
     return strategies
@@ -1407,49 +1230,20 @@ def get_tri_facet_strategies():
             "max_dd": round(mdd, 2)
         }
 
-    # Unificar estrategias del Vault + Orchestrator + Historial
+    # Unificar exclusivamente estrategias aprobadas en Strategy Vault SQLite
     vault_rows = []
     vault_db = BASE_DIR / "data/strategy_vault.db"
     if vault_db.exists():
         try:
             conn = sqlite3.connect(str(vault_db))
             conn.row_factory = sqlite3.Row
-            vault_rows = [dict(r) for r in conn.execute("SELECT * FROM strategies ORDER BY status, strategy_id").fetchall()]
+            vault_rows = [dict(r) for r in conn.execute("SELECT * FROM strategies WHERE status IN ('ACTIVE_STARTER', 'BENCH_RESERVE') ORDER BY status, strategy_id").fetchall()]
             conn.close()
         except Exception:
             pass
 
     seen_ids = set(strategies_map.keys())
-    all_candidates = []
-    for vr in vault_rows:
-        all_candidates.append(vr)
-    for sid, o in orch_map.items():
-        if not any(c.get("strategy_id") == sid for c in all_candidates):
-            all_candidates.append({
-                "strategy_id": sid,
-                "asset": o.get("asset", "MULTI"),
-                "timeframe": o.get("timeframe", "1h"),
-                "desk_mode": o.get("desk_mode", "PROP_FIRM" if sid.startswith("PROP") else "CAPITAL_PROPIO"),
-                "family": o.get("family", sid),
-                "macro_anchor": o.get("family", sid),
-                "profit_factor": o.get("backtest_pf", 2.0),
-                "win_rate": o.get("backtest_wr", 60.0),
-                "mc_p95_dd": o.get("backtest_max_dd", 2.0),
-                "cagr_pct": o.get("backtest_cagr_pct", 15.0),
-                "roi_pct": o.get("backtest_roi_total_pct", 30.0),
-                "dsr_prob": 0.99,
-                "status": "ACTIVE_STARTER"
-            })
-    for sid in trade_groups:
-        if not sid.startswith("HYB") and not any(c.get("strategy_id") == sid for c in all_candidates):
-            all_candidates.append({
-                "strategy_id": sid,
-                "asset": str(trade_groups[sid][0].get("symbol") or "INDEX"),
-                "timeframe": "15m",
-                "desk_mode": "PROP_FIRM" if sid.startswith("PROP") else "CAPITAL_PROPIO",
-                "macro_anchor": sid,
-                "status": "ACTIVE_STARTER"
-            })
+    all_candidates = list(vault_rows)
 
     for c in all_candidates:
         sid = str(c.get("strategy_id") or "")
@@ -1754,19 +1548,20 @@ def get_backtest_strategies():
             conn = sqlite3.connect(vault_db)
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-            cursor.execute("SELECT * FROM strategies ORDER BY status, strategy_id")
+            cursor.execute("SELECT * FROM strategies WHERE status IN ('ACTIVE_STARTER', 'BENCH_RESERVE') ORDER BY status, strategy_id")
             vault_strats = [dict(r) for r in cursor.fetchall()]
             conn.close()
         except Exception:
             pass
 
+    vault_id_set = {s.get('strategy_id') for s in vault_strats}
     starters = []
     seen_st = set()
     for s in vault_strats:
         if s.get('status') == 'ACTIVE_STARTER':
             sid = s.get('strategy_id')
             seen_st.add(sid)
-            cnt = trade_counts.get(sid, s.get('incubation_trades', 60))
+            cnt = trade_counts.get(sid, s.get('incubation_trades', 0))
             anchor = s.get('macro_anchor') or sid
             starters.append({
                 'id': sid,
@@ -1776,37 +1571,25 @@ def get_backtest_strategies():
                 'status': 'ACTIVE_STARTER'
             })
 
-    for sid, cnt in trade_counts.items():
-        if sid not in seen_st and not sid.startswith('HYB'):
-            seen_st.add(sid)
-            mode = 'PROP_FIRM' if sid.startswith('PROP') else 'CAPITAL_PROPIO'
-            starters.append({
-                'id': sid,
-                'name': f"{sid} ({cnt} Trades)",
-                'desk_mode': mode,
-                'asset': 'INDEX',
-                'status': 'ACTIVE_STARTER'
-            })
-
     reserves = []
     seen_rs = set(seen_st)
     for s in vault_strats:
-        if s.get('status') != 'ACTIVE_STARTER':
+        if s.get('status') == 'BENCH_RESERVE':
             sid = s.get('strategy_id')
             if sid in seen_rs:
                 continue
             seen_rs.add(sid)
             anchor = s.get('macro_anchor') or sid
-            dsr = float(s.get('dsr_prob') or 0.95)
+            dsr = float(s.get('dsr_prob') or 0.0)
             reserves.append({
                 'id': sid,
                 'name': f"{anchor} ({sid} · DSR {dsr:.2f})",
                 'desk_mode': s.get('desk_mode', 'CAPITAL_PROPIO'),
                 'asset': s.get('asset', 'NDX'),
-                'status': s.get('status', 'BENCH_RESERVE')
+                'status': 'BENCH_RESERVE'
             })
 
-    # Unificar estrategias nuevas / aprobadas desde Orchestrator y Forward Test State
+    # Completar con metadata adicional desde Orchestrator/Forward solo para estrategias activas en Vault
     for src_path in (BASE_DIR / 'data/paper_trades/regime_orchestrator_state.json', BASE_DIR / 'data/paper_trades/prop_firm_forward_test_state.json'):
         if src_path.exists():
             try:
@@ -1821,17 +1604,16 @@ def get_backtest_strategies():
                         if not isinstance(s, dict):
                             continue
                         sid = str(s.get('strategy_id') or s.get('id') or '').strip()
-                        if not sid or sid in seen_rs:
+                        if not sid or sid in seen_rs or sid not in vault_id_set:
                             continue
                         seen_rs.add(sid)
                         dm = str(s.get('desk_mode') or s.get('branch') or 'CAPITAL_PROPIO').upper()
                         sid_u = sid.upper()
-                        is_prop = False if sid_u.startswith(('CAP-', 'CRYPTO-', 'STRAT-')) else (('PROP_FIRM' in dm) or dm.startswith('PROP') or sid_u.startswith(('PROP', 'HYB')))
+                        is_prop = ('PROP_FIRM' in dm) or dm.startswith('PROP') or sid_u.startswith(('PROP', 'HYB'))
                         desk_clean = dm if is_prop else 'CAPITAL_PROPIO'
-                        role = s.get('role') or ('TITULAR' if sid in ('CAP-SPX-006', 'CAP-NDX-005', 'CRYPTO-BTC-001', 'STRAT-20261024-028', 'PROP-FX-EUR-001') else 'SUPLENTE')
+                        role = s.get('role') or ('TITULAR' if s.get('status') == 'ACTIVE_STARTER' else 'SUPLENTE')
                         asset_val = s.get('asset') or s.get('symbol') or 'NDX'
                         anchor = s.get('macro_anchor') or s.get('family') or s.get('archetype') or sid
-                        dsr = float(s.get('dsr_prob') or 0.95)
                         entry_obj = {
                             'id': sid,
                             'name': f"{anchor} ({sid} · {asset_val})",
@@ -1846,9 +1628,8 @@ def get_backtest_strategies():
             except Exception:
                 pass
 
-    prop_trades_cnt = sum(v for k, v in trade_counts.items() if k.startswith('PROP') or k.startswith('HYB'))
-    cap_trades_cnt = sum(v for k, v in trade_counts.items() if k.startswith('CAP') or k.startswith('STRAT'))
-    sprint_cnt = trade_counts.get('PROP-NDX-005', 0) + trade_counts.get('PROP-SPX-005', 0)
+    prop_trades_cnt = sum(v for k, v in trade_counts.items() if k in vault_id_set and (k.startswith('PROP') or k.startswith('HYB')))
+    cap_trades_cnt = sum(v for k, v in trade_counts.items() if k in vault_id_set and (k.startswith('CAP') or k.startswith('STRAT')))
 
     consolidated = [
         {
@@ -1862,12 +1643,6 @@ def get_backtest_strategies():
             'name': f"Consolidado Capital Propio (TradFi + DEX · {cap_trades_cnt} Trades)",
             'desk_mode': 'CAPITAL_PROPIO',
             'asset': 'MULTI'
-        },
-        {
-            'id': 'PORT-NDX-SPX',
-            'name': f"Cartera Combinada Sprint (NDX-005 + SPX-005 · {sprint_cnt} Trades)",
-            'desk_mode': 'PROP_FIRM',
-            'asset': 'US100+US500'
         }
     ]
 
@@ -3145,7 +2920,8 @@ def get_forward_state(refresh: bool = False):
                         p_branch = 'CAPITAL_PROPIO'
                     else:
                         p_branch = 'PROP_FIRM' if 'EUR' in p_sym else 'CAPITAL_PROPIO'
-                    p_strat = 'PROP-FX-EUR-001' if 'EUR' in p_sym else ('CAP-SPX-006' if '500' in p_sym else 'CAP-NDX-005')
+                    p_comment = str(p.get('comment') or '').strip()
+                    p_strat = p_comment.split()[0] if p_comment else f"{p_sym}_{p_branch}"
                     mt5_open_positions.append({
                         'symbol': p_sym,
                         'strategy': p_strat,
@@ -3253,22 +3029,30 @@ def get_forward_state(refresh: bool = False):
             pass
 
     timeline_events.sort(key=lambda x: x[0])
-    mt5_run = 1000.0
-    hl_run = 1000.0
-    pf_run = 100000.0
-    cp_peak = 2000.0
+    mt5_closed_pnl = sum(p for _, b, p, _ in timeline_events if b == 'CAP_MT5')
+    hl_closed_pnl = sum(p for _, b, p, _ in timeline_events if b == 'CAP_HL')
+    pf_closed_pnl = sum(p for _, b, p, _ in timeline_events if b == 'PROP')
+    mt5_init_cap = round(cur_ic - mt5_closed_pnl, 2)
+    hl_init_cap = round(cur_hl - hl_closed_pnl, 2)
+    pf_init_cap = round(cur_pf - pf_closed_pnl, 2)
+    cp_init_tot = round(mt5_init_cap + hl_init_cap, 2)
+
+    mt5_run = mt5_init_cap
+    hl_run = hl_init_cap
+    pf_run = pf_init_cap
+    cp_peak = cp_init_tot
     cp_max_dd = 0.0
-    pf_peak = 100000.0
+    pf_peak = pf_init_cap
     pf_max_dd = 0.0
 
     equity_curve = [{
-        'timestamp': timeline_events[0][0][:16].replace('T', ' ') if timeline_events else '2026-10-28 00:00',
-        'label': 'Inicio Forward Test ($2k Cap Propio · $100k Fondeo)',
-        'mt5_balance': 1000.0,
-        'hl_balance': 1000.0,
-        'pf_balance': 100000.0,
-        'real_capital_total': 2000.0,
-        'consolidated_equity': 102000.0,
+        'timestamp': timeline_events[0][0][:16].replace('T', ' ') if timeline_events else now_es.strftime('%Y-%m-%d %H:%M'),
+        'label': f'Inicio Forward Test (${cp_init_tot:,.2f} Cap Propio · ${pf_init_cap:,.0f} Fondeo)',
+        'mt5_balance': mt5_init_cap,
+        'hl_balance': hl_init_cap,
+        'pf_balance': pf_init_cap,
+        'real_capital_total': cp_init_tot,
+        'consolidated_equity': round(pf_init_cap + cp_init_tot, 2),
         'pnl_real_usd': 0.0,
         'pnl_pct': 0.0
     }]
@@ -3294,8 +3078,8 @@ def get_forward_state(refresh: bool = False):
             'pf_balance': round(pf_run, 2),
             'real_capital_total': cp_tot,
             'consolidated_equity': round(pf_run + cp_tot, 2),
-            'pnl_real_usd': round(cp_tot - 2000.0, 2),
-            'pnl_pct': round(((cp_tot - 2000.0) / 2000.0) * 100.0, 3)
+            'pnl_real_usd': round(cp_tot - cp_init_tot, 2),
+            'pnl_pct': round(((cp_tot - cp_init_tot) / cp_init_tot) * 100.0, 3) if cp_init_tot > 0 else 0.0
         })
 
     cp_live_eq = round(cur_ic_eq + cur_hl_eq, 2)
@@ -3306,8 +3090,6 @@ def get_forward_state(refresh: bool = False):
     pf_eod_dd_usd = round(max(0.0, pf_peak - cur_pf_eq), 2)
     pf_eod_dd_pct = round((pf_eod_dd_usd / pf_peak * 100.0), 2) if pf_peak > 0 else 0.0
 
-    hl_init_cap = float(crypto_state.get('allocated_capital', 1000.0) or 1000.0)
-    cp_init_tot = 1000.0 + hl_init_cap
     equity_curve.append({
         'timestamp': now_es.strftime('%Y-%m-%d %H:%M'),
         'label': 'Estado en Directo (MT5 + Hyperliquid)',
@@ -3317,8 +3099,8 @@ def get_forward_state(refresh: bool = False):
         'pf_balance': cur_pf,
         'real_capital_total': round(cur_ic + cur_hl, 2),
         'consolidated_equity': round(cur_pf_eq + cp_live_eq, 2),
-        'pnl_real_usd': round((cur_ic - 1000.0) + (cur_hl - hl_init_cap), 2),
-        'pnl_pct': round(((cur_ic + cur_hl - cp_init_tot) / cp_init_tot) * 100.0, 3)
+        'pnl_real_usd': round((cur_ic_eq - mt5_init_cap) + (cur_hl_eq - hl_init_cap), 2),
+        'pnl_pct': round(((cp_live_eq - cp_init_tot) / cp_init_tot) * 100.0, 3) if cp_init_tot > 0 else 0.0
     })
 
     all_open_positions = mt5_open_positions + hl_open_positions
@@ -3412,6 +3194,7 @@ def get_forward_state(refresh: bool = False):
             return True
         return ('PROP_FIRM' in dmu) or dmu.startswith('PROP')
 
+    vault_active_fw = _load_active_vault_map()
     if orch_file.exists():
         try:
             with open(orch_file, 'r', encoding='utf-8') as f:
@@ -3419,7 +3202,7 @@ def get_forward_state(refresh: bool = False):
             orch_list = orch_data.get('strategies_ab_comparison') or orch_data.get('strategies_ab') or []
             for s in orch_list:
                 sid = str(s.get('strategy_id') or s.get('id') or '').strip()
-                if not sid:
+                if not sid or (vault_active_fw and sid not in vault_active_fw):
                     continue
                 is_prop = _is_prop_strat(sid, s.get('desk_mode') or s.get('branch'))
                 dm_clean = str(s.get('desk_mode') or ('PROP_FIRM_FUTURES' if is_prop else 'CAPITAL_PROPIO')).upper()
@@ -3449,7 +3232,7 @@ def get_forward_state(refresh: bool = False):
                     'timeframe': s.get('timeframe') or s.get('tf') or ('5m RTH' if is_prop else '1h'),
                     'desk_mode': dm_clean,
                     'branch': 'PROP_FIRM' if is_prop else 'CAPITAL_PROPIO',
-                    'role': s.get('role') or ('TITULAR' if sid in ('CAP-SPX-006', 'CAP-NDX-005', 'CRYPTO-BTC-001', 'STRAT-20261024-028', 'PROP-FX-EUR-001') else 'SUPLENTE'),
+                    'role': s.get('role') or ('TITULAR' if sid in ('CAP-20261107-001', 'CAP-20261107-002', 'STRAT-20261024-028') else 'SUPLENTE'),
                     'family': s.get('family') or s.get('archetype') or s.get('macro_anchor') or 'QUANT',
                     'params': s.get('params') or s.get('symbolic_trigger') or s.get('tf') or '',
                     'macro_anchor': s.get('macro_anchor') or s.get('family') or s.get('archetype') or 'QUANT',
@@ -3502,7 +3285,7 @@ def get_forward_state(refresh: bool = False):
             if not isinstance(st_raw, dict):
                 continue
             sid_r = str(st_raw.get('strategy_id') or '').strip()
-            if not sid_r:
+            if not sid_r or (vault_active_fw and sid_r not in vault_active_fw):
                 continue
             if st_raw.get('incubation_guardian'):
                 guard_map[sid_r] = st_raw['incubation_guardian']
@@ -3512,7 +3295,7 @@ def get_forward_state(refresh: bool = False):
                 fb_item['desk_mode'] = st_raw.get('desk_mode') or ('PROP_FIRM_FUTURES' if is_prop_r else 'CAPITAL_PROPIO')
                 if not is_prop_r and 'PROP' in str(fb_item['desk_mode']).upper():
                     fb_item['desk_mode'] = 'CAPITAL_PROPIO'
-                fb_item['role'] = st_raw.get('role') or ('TITULAR' if sid_r in ('CAP-SPX-006', 'CAP-NDX-005', 'CRYPTO-BTC-001', 'STRAT-20261024-028', 'PROP-FX-EUR-001') else 'SUPLENTE')
+                fb_item['role'] = st_raw.get('role') or ('TITULAR' if sid_r in ('CAP-20261107-001', 'CAP-20261107-002', 'STRAT-20261024-028') else 'SUPLENTE')
                 all_certified_strats.append(fb_item)
                 if is_prop_r and sid_r not in seen_pf:
                     prop_active_strats.append(fb_item)
@@ -3536,12 +3319,12 @@ def get_forward_state(refresh: bool = False):
             st_obj['book_a_equity'] = la_s.get('equity', 1000.0)
 
     num_pf_strats = len(prop_active_strats)
-    pf_agg_initial = 100000.0
+    pf_agg_initial = pf_init_cap
     pf_agg_balance = cur_pf
 
     num_cp_strats = len(cap_active_strats)
-    cp_realized = round((cur_ic - 1000.0) + (cur_hl - 1000.0), 2)
-    cp_agg_initial = 2000.0
+    cp_realized = round(mt5_closed_pnl + hl_closed_pnl, 2)
+    cp_agg_initial = cp_init_tot
     cp_agg_balance = round(cur_ic + cur_hl, 2)
 
     return {
@@ -3718,44 +3501,31 @@ def get_live_state():
     except Exception:
         current_days = 2
 
+    vault_starters = [
+        s for s in _load_active_vault_map().values()
+        if s.get('status') == 'ACTIVE_STARTER'
+    ]
+    incubating = []
+    for s in sorted(vault_starters, key=lambda x: x.get('strategy_id', '')):
+        is_prop_s = 'PROP' in str(s.get('desk_mode', '')).upper()
+        incubating.append({
+            'id': s.get('strategy_id'),
+            'name': f"{s.get('family') or s.get('macro_anchor') or s.get('strategy_id')} ({s.get('timeframe', '1h')})",
+            'asset': s.get('asset', 'MULTI'),
+            'target_pct': 6.0 if is_prop_s else 30.0,
+            'target_usd': 6000.0 if is_prop_s else 500.0,
+            'eod_dd_limit': 3.5 if 'FUTURES' in str(s.get('desk_mode', '')).upper() else (6.0 if is_prop_s else 5.0),
+            'min_forward_days': 30,
+            'current_days': current_days,
+            'status': 'Forward Testing Tiempo Real (0% Look-Ahead · Auditada)'
+        })
+
     return {
         'status': 'FASE DE INCUBACIÓN PREVIA',
         'active_real_accounts': 0,
         'real_capital_usd': 0.0,
         'real_realized_pnl': 0.0,
-        'incubating_strategies': [
-            {
-                'id': 'PROP-NDX-005',
-                'name': 'Nasdaq 2h Bollinger Dip',
-                'asset': 'NDX (CFD US100)',
-                'target_pct': 6.0,
-                'target_usd': 6000.0,
-                'eod_dd_limit': 3.5,
-                'min_forward_days': 30,
-                'current_days': current_days,
-                'status': 'Forward Testing en curso · Apertura CME hoy 23:00 ES'
-            },
-            {
-                'id': 'PROP-SPX-005',
-                'name': 'S&P 500 1D Mean Reversion RSI2',
-                'asset': 'SPX (CFD US500)',
-                'target_pct': 6.0,
-                'target_usd': 6000.0,
-                'eod_dd_limit': 3.5,
-                'min_forward_days': 30,
-                'current_days': current_days,
-                'status': 'Forward Testing en curso · Apertura mañana 14:30 ES'
-            },
-            {
-                'id': 'STRAT-028',
-                'name': 'SOL/USDC VWAP Mean Reversion 5m',
-                'asset': 'SOL/USDC',
-                'target_pct': 30.0,
-                'min_forward_days': 30,
-                'current_days': current_days,
-                'status': 'Paper Testnet Hyperliquid activo'
-            }
-        ],
+        'incubating_strategies': incubating,
         'checklist': [
             {'item': 'Superar el Profit Target de +6.0% ($6.000 USD) en Forward Test', 'completed': False, 'progress': '0%'},
             {'item': 'Mantener EOD Drawdown estrictamente bajo el 3.50% ($3.500 USD)', 'completed': True, 'progress': '0.00%'},

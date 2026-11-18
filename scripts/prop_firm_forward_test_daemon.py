@@ -76,38 +76,65 @@ except Exception as e:
 
 STATE_FILE = '/root/AlgrokQuant/data/paper_trades/prop_firm_forward_test_state.json'
 JOURNAL_FILE = '/root/AlgrokQuant/library/journal/PROP_FIRM_SPRINT_JOURNAL.md'
+VAULT_DB = '/root/AlgrokQuant/data/strategy_vault.db'
 
-PORTFOLIO_CONFIG = {
-    # RAMA 2: CAPITAL PROPIO TRADFI (COMPUESTO % SOBRE BALANCE VIVO IC MARKETS)
-    'US500': {
-        'id': 'CAP-SPX-006',
-        'branch': 'CAPITAL_PROPIO',
-        'ticker_yf': '^GSPC',
-        'broker_symbol': 'US500',
-        'risk_pct': 0.010,     # 1.00% de riesgo por operacion (Interes Compuesto)
-        'spread_pts': 0.4,
-        'tf': '4h'
-    },
-    'USTEC': {
-        'id': 'CAP-NDX-005',
-        'branch': 'CAPITAL_PROPIO',
-        'ticker_yf': '^NDX',
-        'broker_symbol': 'USTEC',
-        'risk_pct': 0.010,     # 1.00% de riesgo por operacion (Interes Compuesto)
-        'spread_pts': 1.5,
-        'tf': '2h'
-    },
-    # RAMA 1: FOREX PROP FIRM
-    'EURUSD': {
-        'id': 'PROP-FX-EUR-001',
-        'branch': 'PROP_FIRM',
-        'ticker_yf': 'EURUSD=X',
-        'broker_symbol': 'EURUSD',
-        'risk_pct': 0.010,     # 1.00% de riesgo por operacion (Proteccion EOD DD)
-        'spread_pts': 0.00008,
-        'tf': '1h'
-    }
+from jev.libro_a_evaluator import ASSET_TO_MT5, ASSET_TO_YF, CRYPTO_ASSETS, MarketDataCache, evaluate_strategy_signal
+
+# Metadatos base por símbolo bróker (el catálogo de titulares reales se carga dinámicamente de strategy_vault.db)
+SYMBOL_EXEC_META = {
+    'SPX': {'broker_symbol': 'US500', 'ticker_yf': '^GSPC', 'spread_pts': 0.4},
+    'US500': {'broker_symbol': 'US500', 'ticker_yf': '^GSPC', 'spread_pts': 0.4},
+    'NDX': {'broker_symbol': 'USTEC', 'ticker_yf': '^NDX', 'spread_pts': 1.5},
+    'USTEC': {'broker_symbol': 'USTEC', 'ticker_yf': '^NDX', 'spread_pts': 1.5},
+    'EUR_USD': {'broker_symbol': 'EURUSD', 'ticker_yf': 'EURUSD=X', 'spread_pts': 0.00008},
+    'EURUSD': {'broker_symbol': 'EURUSD', 'ticker_yf': 'EURUSD=X', 'spread_pts': 0.00008},
 }
+
+
+def load_active_tradfi_portfolio() -> list:
+    """Carga dinámicamente las estrategias TradFi TITULARES (ACTIVE_STARTER) aprobadas desde strategy_vault.db."""
+    import sqlite3
+    if not os.path.exists(VAULT_DB):
+        return []
+    conn = sqlite3.connect(VAULT_DB)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "SELECT * FROM strategies WHERE status = 'ACTIVE_STARTER' AND UPPER(asset) NOT IN ('BTC', 'ETH', 'SOL') ORDER BY desk_mode, strategy_id"
+    ).fetchall()
+    conn.close()
+    items = []
+    for r in rows:
+        d = dict(r)
+        asset_u = str(d.get('asset') or '').upper()
+        if asset_u in CRYPTO_ASSETS:
+            continue
+        smeta = SYMBOL_EXEC_META.get(asset_u, {'broker_symbol': ASSET_TO_MT5.get(asset_u, asset_u), 'ticker_yf': ASSET_TO_YF.get(asset_u, asset_u), 'spread_pts': 0.5})
+        d_mode = str(d.get('desk_mode') or 'CAPITAL_PROPIO').upper()
+        branch = 'PROP_FIRM' if 'PROP' in d_mode else 'CAPITAL_PROPIO'
+        try:
+            params = json.loads(d.get('params') or '{}')
+        except Exception:
+            params = {}
+        items.append({
+            'id': d['strategy_id'],
+            'strategy_id': d['strategy_id'],
+            'asset': asset_u,
+            'timeframe': d.get('timeframe') or '1h',
+            'desk_mode': d_mode,
+            'branch': branch,
+            'family': d.get('family') or d.get('macro_anchor') or '',
+            'macro_anchor': d.get('macro_anchor') or d.get('family') or '',
+            'symbolic_trigger': d.get('symbolic_trigger') or '',
+            'params': params,
+            'broker_symbol': smeta['broker_symbol'],
+            'ticker_yf': smeta['ticker_yf'],
+            'spread_pts': smeta['spread_pts'],
+            'risk_pct': 0.005 if branch == 'PROP_FIRM' else 0.010,
+        })
+    return items
+
+
+PORTFOLIO_CONFIG = {item['strategy_id']: item for item in load_active_tradfi_portfolio()}
 
 mt5 = MT5Client()
 
@@ -176,8 +203,7 @@ def save_state(state: dict):
         json.dump(state, f, indent=2, ensure_ascii=False)
 
 
-def calculate_dynamic_lots(symbol_key: str, balance: float, entry_p: float, sl_p: float) -> float:
-    cfg = PORTFOLIO_CONFIG[symbol_key]
+def calculate_dynamic_lots(cfg: dict, balance: float, entry_p: float, sl_p: float) -> float:
     broker_sym = cfg['broker_symbol']
     risk_pct = cfg['risk_pct']
 
@@ -452,34 +478,43 @@ def run_cycle():
         except Exception as de:
             print(f"  [WARN] Error en check_intrasemanal_drift_trigger: {de}")
 
-    evaluators = {
-        'US500':  (evaluate_spx_4h, '1h', '730d'),
-        'USTEC':  (evaluate_ndx_2h, '1h', '730d'),
-        'EURUSD': (evaluate_eur_1h, '1h', '60d')
-    }
+    active_tradfi = load_active_tradfi_portfolio()
+    PORTFOLIO_CONFIG.clear()
+    for item in active_tradfi:
+        PORTFOLIO_CONFIG[item['strategy_id']] = item
 
+    data_cache = MarketDataCache(ttl_sec=60.0)
     market_snapshot = {}
 
-    for sym, (eval_fn, interval, period) in evaluators.items():
-        cfg = PORTFOLIO_CONFIG[sym]
-        strat_id = cfg['id']
+    if not active_tradfi:
+        print("  [INFO] No hay estrategias TradFi TITULARES aprobadas en strategy_vault.db actualmente.")
+
+    for cfg in active_tradfi:
+        strat_id = cfg['strategy_id']
+        sym = cfg['broker_symbol']
         branch = cfg['branch']
         broker_sym = cfg['broker_symbol']
+        asset = cfg['asset']
+        pos_key = f"{broker_sym}:{strat_id}"
 
-        df = fetch_latest_candles(cfg['ticker_yf'], interval=interval, period=period)
+        df = data_cache.get_candles(asset, cfg['timeframe'], use_testnet_feed=False, ttl_override=60.0)
         if df.empty:
             continue
 
-        sig_data = eval_fn(df)
+        pos_container = state['capital_propio']['open_positions'] if branch == 'CAPITAL_PROPIO' else state['prop_firm']['open_positions']
+        pos = pos_container.get(pos_key) or pos_container.get(sym)
+        if pos is not None and pos.get('strategy_id') != strat_id and pos_key not in pos_container:
+            pos = None
+        open_dir = str(pos.get('action') or 'BUY').upper() if isinstance(pos, dict) else None
+
+        sig_data = evaluate_strategy_signal(cfg, df, open_direction=open_dir)
+        sig_data['last_price'] = float(sig_data.get('price') or float(df['Close'].iloc[-1]))
         market_snapshot[sym] = sig_data
         sig = sig_data['signal']
         price = sig_data['last_price']
-        atr = max(sig_data.get('atr', price * 0.01), price * 0.005)
+        atr = max(float(sig_data.get('atr') or price * 0.01), price * 0.002)
 
-        print(f"  [{branch}] {sym} ({strat_id}): Precio={price:.4f} | Señal={sig}")
-
-        pos_container = state['capital_propio']['open_positions'] if branch == 'CAPITAL_PROPIO' else state['prop_firm']['open_positions']
-        pos = pos_container.get(sym)
+        print(f"  [{branch}] {sym} ({strat_id} · {cfg['timeframe']}): Precio={price:.4f} | Señal={sig}")
 
         # A) Cierre de Posicion: por señal cuantitativa o por REGLA OBLIGATORIA MACRO (cerrar 5 min antes de noticias)
         is_news_exit = False
@@ -493,17 +528,17 @@ def run_cycle():
             ticket = pos.get('live_ticket')
             if ticket and mt5.is_healthy():
                 print(f"  [MT5] Cerrando en broker posicion viva Ticket {ticket} ({broker_sym})...")
-                mt5.close_position(ticket=ticket, account=branch)
+                mt5.close_position(ticket=ticket, account=cfg.get('desk_mode', branch))
 
-            # Cálculo de PnL Realizado y R-Múltiplo para Replay Memory
-            exit_p = price - (cfg['spread_pts'] / 2.0)
+            pos_action = str(pos.get('action') or 'BUY').upper()
+            exit_p = price - (cfg['spread_pts'] / 2.0) if pos_action == 'BUY' else price + (cfg['spread_pts'] / 2.0)
             entry_p = float(pos.get('entry_price', price))
             lots = float(pos.get('dynamic_lots', 0.01))
             risk_usd = float(pos.get('risk_usd', 10.0))
             sl_price = float(pos.get('sl_price', entry_p - atr * 1.5))
             sl_dist = max(1e-6, abs(entry_p - sl_price))
 
-            pnl_pts = (exit_p - entry_p)
+            pnl_pts = (exit_p - entry_p) if pos_action == 'BUY' else (entry_p - exit_p)
             r_mult = pnl_pts / sl_dist
             realized_pnl = r_mult * risk_usd
             clamped = bool(pos.get('consistency_clamped', False))
@@ -513,6 +548,7 @@ def run_cycle():
                 'strategy_id': strat_id,
                 'symbol': sym,
                 'branch': branch,
+                'direction': pos_action,
                 'entry_time': pos.get('entry_time'),
                 'exit_time': now_str,
                 'entry_price': entry_p,
@@ -528,7 +564,6 @@ def run_cycle():
             b_key = 'capital_propio' if branch == 'CAPITAL_PROPIO' else 'prop_firm'
             state[b_key].setdefault('closed_trades', []).append(closed_rec)
 
-            # Inyectar experiencia en el Buffer Online de Aprendizaje por Refuerzo
             if record_online_trade_experience is not None:
                 record_online_trade_experience(
                     desk_mode=branch,
@@ -543,7 +578,6 @@ def run_cycle():
                     strategy_id=strat_id,
                 )
 
-            # Telemetría en Vivo de Libro C
             if record_libro_c_telemetry is not None:
                 record_libro_c_telemetry(
                     event_type="TRADE_CLOSED",
@@ -564,11 +598,13 @@ def run_cycle():
                     }
                 )
 
-            del pos_container[sym]
+            pos_container.pop(pos_key, None)
+            if sym in pos_container and pos_container[sym].get('strategy_id') == strat_id:
+                pos_container.pop(sym, None)
             print(f"  >>> CERRADA POSICION EN {sym} ({strat_id}) | Realized PnL: ${realized_pnl:+.2f} ({r_mult:+.2f}R) <<<")
 
         # B) Apertura de Posicion con INTERES COMPUESTO + DOUBLE Q-LEARNING (10 ESTADOS) + TOPE 40% CONSISTENCIA
-        elif pos is None and sig == 'BUY':
+        elif pos is None and sig in ('BUY', 'SELL'):
             regime_asset_map = {'US500': 'SPX', 'USTEC': 'NDX', 'EURUSD': 'EUR_USD'}
             reg_info = state.get('market_regimes', {}).get(regime_asset_map.get(sym, sym), {})
             regime_id_10 = int(reg_info.get('regime_id_10', 6))
@@ -602,10 +638,6 @@ def run_cycle():
                     )
                 continue
 
-            # ==============================================================
-            # REGLAS DE GESTION DE CARTERA INSTITUCIONAL (BLOQUE 2)
-            # ==============================================================
-            # Búsqueda dinámica en el catálogo de cuentas registradas (sin hardcodeo)
             catalog = state.get('accounts_catalog', [])
             matched_acc = next((a for a in catalog if a.get('desk_type') == branch), None)
             if matched_acc is None:
@@ -614,8 +646,10 @@ def run_cycle():
             firm_name = matched_acc.get('firm_name', 'ICMarketsSC-Demo' if branch == 'PROP_FIRM' else 'INTERACTIVE_BROKERS')
             account_stage = matched_acc.get('stage', 'EVALUATION' if branch == 'PROP_FIRM' else 'LIVE_CAPITAL')
             consistency_active = (account_stage == 'EVALUATION') and matched_acc.get('consistency_rule_enabled', True)
+            acc_size_usd = int(matched_acc.get('account_size_usd') or matched_acc.get('initial_balance') or 50000)
+            is_fut_acc = ('FUTURES' in str(strat.get('desk_mode') or matched_acc.get('desk_mode') or '').upper())
+            prop_max_dd_pct = {50000: 4.0, 100000: 3.5, 150000: 3.0}.get(acc_size_usd, 4.0) if is_fut_acc else 8.0
 
-            # 0. CANDADO DE RIESGO MACRO (BLACKOUT NOTICIAS ±5 MINUTOS - DIRECTIVA SERGIO)
             if check_news_blackout is not None:
                 is_blackout, blackout_reason, ev_data = check_news_blackout(sym)
                 if is_blackout:
@@ -635,8 +669,6 @@ def run_cycle():
                         )
                     continue
 
-            # 0b. CANDADO DE ROLLOVER Y SWAPS BANCARIOS (22:58 A 23:05 CET - DIRECTIVA SERGIO)
-            # Se prohíbe abrir posiciones nuevas en esta ventana de ensanchamiento de spreads. Las existentes continúan.
             try:
                 import zoneinfo
                 now_madrid = datetime.datetime.now(datetime.timezone.utc).astimezone(zoneinfo.ZoneInfo("Europe/Madrid"))
@@ -660,11 +692,13 @@ def run_cycle():
             except Exception:
                 pass
 
-            # 1. CANDADO DIRECCIONAL POR FIRMA (Firm-Scoped Anti-Hedging)
-            # Solo bloquea si existe posición contraria en el MISMO ACTIVO dentro de la MISMA FIRMA
             has_opposite_firm_trade = False
+            acc_login_cur = str(matched_acc.get('account_login') or matched_acc.get('login') or '')
             for open_sym, open_pos in pos_container.items():
-                if open_sym == sym and open_pos.get('firm_name', firm_name) == firm_name:
+                same_firm = (open_pos.get('firm_name', firm_name) == firm_name)
+                same_acc = (not acc_login_cur) or (str(open_pos.get('account_login') or open_pos.get('login') or '') in ('', acc_login_cur))
+                same_symbol = open_pos.get('symbol', open_sym).startswith(sym)
+                if (branch == 'PROP_FIRM' and (same_firm or same_acc)) or (same_symbol and same_firm):
                     open_action = str(open_pos.get('action', 'BUY')).upper()
                     if ('SELL' in open_action and sig == 'BUY') or ('BUY' in open_action and sig == 'SELL'):
                         has_opposite_firm_trade = True
@@ -687,8 +721,7 @@ def run_cycle():
                     )
                 continue
 
-            # 2. LÍMITE DE CONCURRENCIA DE CARTERA (Max 3 trades simultáneos por cuenta)
-            max_concurrent = int(acc_info.get('max_concurrent_trades', 3))
+            max_concurrent = int(matched_acc.get('max_concurrent_trades', 3))
             if len(pos_container) >= max_concurrent:
                 print(f"  [BLOQUEO CONCURRENCIA CARTERA] {sym} ({strat_id}): Limite de {max_concurrent} trades simultaneos alcanzado en {branch}")
                 if record_libro_c_telemetry is not None:
@@ -706,12 +739,13 @@ def run_cycle():
                     )
                 continue
 
-            entry_p = price + (cfg['spread_pts'] / 2.0)
-            sl_dist = atr * 1.5
-            sl_price = entry_p - sl_dist
-            tp_price = entry_p + (atr * 2.5)
+            dir_sign = 1 if sig == 'BUY' else -1
+            entry_p = price + (cfg['spread_pts'] / 2.0) * dir_sign
+            sl_dist = float(sig_data.get('sl_dist') or (atr * 1.5))
+            tp_dist = float(sig_data.get('tp_dist') or (atr * 2.5))
+            sl_price = entry_p - sl_dist * dir_sign
+            tp_price = entry_p + tp_dist * dir_sign
 
-            # 3. SELECTOR DE FASE DE CUENTA (Consistencia activa en EVALUATION, libre en FUNDED/LIVE)
             consistency_note = "UNCLAMPED_FUNDED_STAGE" if not consistency_active else "N/A_CAP_PROPIO"
             is_early_clamped = False
             if branch == 'PROP_FIRM' and consistency_active and apply_prop_firm_consistency_tp_clamp is not None:
@@ -720,10 +754,10 @@ def run_cycle():
                     entry_price=entry_p,
                     sl_price=sl_price,
                     tp_price=tp_price,
-                    direction=1,
+                    direction=dir_sign,
                     lot_multiplier=effective_mult,
                     base_risk_pct=cfg['risk_pct'] * 100.0,
-                    target_challenge_pct=6.00,
+                    target_challenge_pct=6.00 if 'FUTURES' in cfg.get('desk_mode', '') else 8.00,
                     today_realized_profit_pct=today_realized_pct,
                 )
                 if clamp_res.get('blocked_by_consistency'):
@@ -761,12 +795,12 @@ def run_cycle():
                             details={'reason': consistency_note, 'clamped_tp': tp_price}
                         )
 
-            branch_balance = live_balances.get(branch, 1000.0 if branch == 'CAPITAL_PROPIO' else 50000.0)
+            branch_balance = live_balances.get(cfg.get('desk_mode', branch), live_balances.get(branch, 1000.0 if branch == 'CAPITAL_PROPIO' else 50000.0))
             effective_balance = branch_balance * effective_mult
-            dynamic_lots = calculate_dynamic_lots(sym, effective_balance, entry_p, sl_price)
+            dynamic_lots = calculate_dynamic_lots(cfg, effective_balance, entry_p, sl_price)
             risk_usd = effective_balance * cfg['risk_pct']
 
-            print(f"  [Q-LEARNING %] {branch} Balance: ${branch_balance:,.2f} | Régimen ({sub_regime_10}): {effective_mult:.2f}x | Riesgo: ${risk_usd:.2f} -> {dynamic_lots} lotes en {broker_sym} | TP={tp_price:.4f}")
+            print(f"  [Q-LEARNING %] {cfg['desk_mode']} Balance: ${branch_balance:,.2f} | Régimen ({sub_regime_10}): {effective_mult:.2f}x | Riesgo: ${risk_usd:.2f} -> {dynamic_lots} lotes en {broker_sym} ({sig}) | TP={tp_price:.4f}")
 
             ticket = None
             magic = zlib.crc32(strat_id.encode("utf-8")) & 0x7FFFFFFF
@@ -775,21 +809,23 @@ def run_cycle():
             if mt5.is_healthy():
                 live_res = mt5.open_order(
                     symbol=broker_sym,
-                    order_type='BUY',
+                    order_type=sig,
                     volume=dynamic_lots,
                     sl=sl_price,
                     tp=tp_price,
                     magic=magic,
-                    comment=f"{strat_id} %Comp",
-                    account=branch
+                    comment=f"{strat_id[:16]} %Comp",
+                    account=cfg.get('desk_mode', branch)
                 )
                 print(f"  [MT5 ORDER RESULT] {live_res}")
                 ticket = live_res.get('order') or live_res.get('deal')
 
-            pos_container[sym] = {
+            pos_container[pos_key] = {
                 'strategy_id': strat_id,
+                'symbol': sym,
                 'magic_number': magic,
                 'branch': branch,
+                'desk_mode': cfg.get('desk_mode', branch),
                 'firm_name': firm_name,
                 'account_stage': account_stage,
                 'action': sig,
@@ -808,14 +844,14 @@ def run_cycle():
                 'symbol': sym,
                 'strategy': strat_id,
                 'branch': branch,
-                'action': 'BUY_LONG',
+                'action': f"{sig}_{'LONG' if sig == 'BUY' else 'SHORT'}",
                 'lots': dynamic_lots,
                 'price': entry_p,
                 'sl': sl_price,
                 'live_ticket': ticket,
                 'notes': f"Sizing Q-Learning {effective_mult:.2f}x sobre ${branch_balance:,.2f} ({sub_regime_10})"
             })
-            print(f"  >>> NUEVA POSICION {branch}: {sym} {dynamic_lots} lotes | SL={sl_price:.4f} | Ticket={ticket} <<<")
+            print(f"  >>> NUEVA POSICION {branch}: {sym} {sig} {dynamic_lots} lotes | SL={sl_price:.4f} | Ticket={ticket} <<<")
 
             if record_libro_c_telemetry is not None:
                 record_libro_c_telemetry(

@@ -69,7 +69,7 @@ def auto_deploy_strategy(candidate: Dict[str, Any], audit_phase3: Dict[str, Any]
     dd_bt = float(candidate.get("max_dd") or candidate.get("backtest_max_dd") or mc_dd_val or 1.0)
     macro_anchor = candidate.get("macro_anchor") or candidate.get("archetype") or candidate.get("family") or "QUANT_ALPHA"
     sym_trigger = candidate.get("symbolic_trigger") or candidate.get("params") or f"EMA({candidate.get('fast_period', 12)}/{candidate.get('slow_period', 36)}) · BB {candidate.get('std_dev', 2.0)}σ"
-    role = candidate.get("role") or ("TITULAR" if cid in ("CAP-SPX-006", "CAP-NDX-005", "CRYPTO-BTC-001", "STRAT-20261024-028", "PROP-FX-EUR-001") else "SUPLENTE")
+    role = candidate.get("role") or ("TITULAR" if cid in ("CAP-20261107-001", "CAP-20261107-002", "STRAT-20261024-028") else "SUPLENTE")
 
     print(f"\n>>> INICIANDO AUTO-DESPLIEGUE A FORWARD TEST: {cid} ({asset} · {mode} · {role}) <<<")
 
@@ -97,6 +97,7 @@ def auto_deploy_strategy(candidate: Dict[str, Any], audit_phase3: Dict[str, Any]
                 "p95_dd_pct": float(mc_dd_val)
             }
             plateau_pct = skeptic_res.get("parametric_plateau", {}).get("survival_pct", 100.0)
+            # Guardar familia, params y trigger para trazabilidad 1:1
             strat_payload = {
                 "strategy_id": cid,
                 "symbol": asset,
@@ -107,11 +108,13 @@ def auto_deploy_strategy(candidate: Dict[str, Any], audit_phase3: Dict[str, Any]
                 "role": role,
                 "virtual_balance": 1000.0,
                 "virtual_equity": 1000.0,
-                "risk_per_trade_pct": 1.0,
-                "risk_nominal_usd": 10.0,
+                "risk_per_trade_pct": 0.5 if is_prop else 1.0,
+                "risk_nominal_usd": 5.0 if is_prop else 10.0,
                 "status": "FORWARD_TESTING_ACTIVE",
                 "deployed_at": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
                 "macro_anchor": macro_anchor,
+                "family": candidate.get("family") or macro_anchor,
+                "params": candidate.get("params") or {},
                 "symbolic_trigger": sym_trigger,
                 "regime_gate": candidate.get("regime_gate", "ANY"),
                 "fast_period": candidate.get("fast_period"),
@@ -163,120 +166,132 @@ def auto_deploy_strategy(candidate: Dict[str, Any], audit_phase3: Dict[str, Any]
             print(f"[ERROR] Error actualizando {STATE_FILE}: {e}")
             return False
 
-    # 1b. Sincronizar trades de backtest en full_trade_history.json para que aparezca en el Backtest del Dashboard
+    # 1b. Sincronizar trades causales (entrada Open[i+1], cero look-ahead) en full_trade_history.json
     hist_file = BASE_DIR / 'data/paper_trades/full_trade_history.json'
-    if hist_file.exists():
+    if hist_file.exists() or True:
         try:
             import numpy as np
-            with open(hist_file, 'r', encoding='utf-8') as f:
-                hist_data = json.load(f)
-            trades = hist_data.get('trades', [])
-            has_trades = any(t.get('strategy_id') == cid for t in trades)
-            if not has_trades:
-                from .simulator import load_market_data
-                from .hybrid_signals import HybridSignalFactory, calc_atr_fast
-                df_m = load_market_data(asset, mode)
-                if df_m is not None and len(df_m) > 0:
-                    high = np.ascontiguousarray(df_m['high'].values, dtype=np.float64)
-                    low = np.ascontiguousarray(df_m['low'].values, dtype=np.float64)
-                    close = np.ascontiguousarray(df_m['close'].values, dtype=np.float64)
-                    open_p = np.ascontiguousarray(df_m['open'].values, dtype=np.float64)
-                    volume = np.ascontiguousarray(df_m['volume'].values, dtype=np.float64)
-                    atr = calc_atr_fast(high, low, close, 14)
-                    timestamps = df_m['time'].values if 'time' in df_m.columns else df_m.index.values
-
-                    factory = HybridSignalFactory(open_p, high, low, close, volume, timestamps=df_m['time'] if 'time' in df_m.columns else None, rth_only=True, long_only=True)
-                    l_mask, _ = factory.generate_signal(
-                        macro_anchor=candidate.get('macro_anchor'),
-                        entropy_max=candidate.get('entropy_max', 0.82),
-                        symbolic_trigger=candidate.get('symbolic_trigger'),
-                        param1=candidate.get('param1', 48),
-                        param2=candidate.get('param2', 2.0),
-                        trigger_threshold=candidate.get('trigger_threshold', 0.75),
-                        regime_gate=candidate.get('regime_gate', 'ANY')
-                    )
-                    sl_m = float(candidate.get('sl_atr_mult', 2.0))
-                    tp_m = float(candidate.get('tp_atr_mult', 3.0))
-                    risk_per_trade = 300.0 if mode == 'PROP_FIRM' else 15.0
-                    friction = 0.00025
-
-                    new_trades_list = []
-                    in_pos = 0
-                    entry_px = sl_px = tp_px = 0.0
-                    bars_held = 0
-                    highest_p = 0.0
-                    entry_t = None
-                    n = len(close)
-
-                    for i in range(1, n):
-                        cur_atr = atr[i] if not np.isnan(atr[i]) and atr[i] > 0 else close[i] * 0.01
-                        cur_t = str(timestamps[i]).replace('T', ' ')[:19]
-                        if in_pos == 1:
-                            bars_held += 1
-                            if high[i] > highest_p: highest_p = high[i]
-                            gain = highest_p - entry_px
-                            if gain >= 1.0 * cur_atr:
-                                be = entry_px + 0.1 * cur_atr
-                                if sl_px < be: sl_px = be
-                            if gain >= 1.2 * cur_atr:
-                                trail = highest_p - 0.8 * cur_atr
-                                if trail > sl_px: sl_px = trail
-                            exit_trade = False
-                            exit_px = 0.0
-                            if low[i] <= sl_px: exit_px = sl_px; exit_trade = True
-                            elif high[i] >= tp_px: exit_px = tp_px; exit_trade = True
-                            elif bars_held >= 48: exit_px = close[i]; exit_trade = True
-
-                            if exit_trade:
-                                sl_dist = max(50.0, sl_m * cur_atr)
-                                shares = risk_per_trade / sl_dist
-                                gross_pnl = (exit_px - entry_px) * shares
-                                comm = (entry_px + exit_px) * shares * friction
-                                net_pnl = gross_pnl - comm
-                                ret_pct = ((exit_px - entry_px) / entry_px) * 100.0
-                                new_trades_list.append({
-                                    'trade_id': f"{cid}-{len(new_trades_list)+1:03d}",
-                                    'strategy_id': cid,
-                                    'strategy_name': f"{asset} {candidate.get('macro_anchor')} ({mode})",
-                                    'asset': asset,
-                                    'direction': 'LONG',
-                                    'entry_time': entry_t,
-                                    'exit_time': cur_t,
-                                    'entry_price': round(entry_px, 2),
-                                    'tp_price': round(tp_px, 2),
-                                    'sl_price': round(sl_px, 2),
-                                    'exit_price': round(exit_px, 2),
-                                    'shares': round(shares, 4),
-                                    'fees_usd': round(comm, 2),
-                                    'gross_pnl_usd': round(gross_pnl, 2),
-                                    'net_pnl_usd': round(net_pnl, 2),
-                                    'return_pct': round(ret_pct, 2),
-                                    'exit_reason': 'TP Alcanzado' if net_pnl > 0 else 'SL Tocado',
-                                    'status': 'CLOSED'
-                                })
-                                in_pos = 0
-
-                        if in_pos == 0 and l_mask[i]:
-                            in_pos = 1
-                            entry_px = close[i]
-                            cur_atr = atr[i] if not np.isnan(atr[i]) and atr[i] > 0 else close[i] * 0.01
-                            sl_dist = max(50.0, sl_m * cur_atr)
-                            sl_px = entry_px - sl_dist
-                            tp_px = entry_px + (tp_m * cur_atr)
-                            highest_p = high[i]
-                            bars_held = 0
-                            entry_t = cur_t
-
-                    if new_trades_list:
+            import pandas as pd
+            hist_data = {"trades": [], "total_trades": 0}
+            if hist_file.exists():
+                with open(hist_file, 'r', encoding='utf-8') as f:
+                    hist_data = json.load(f)
+            trades = [t for t in hist_data.get('trades', []) if t.get('strategy_id') != cid]
+            from .simulator import load_market_data
+            from .libro_a_evaluator import compute_causal_signals, parse_timeframe_interval
+            df_m = load_market_data(asset, "PROP_FIRM" if is_prop else "CAPITAL_PROPIO")
+            if df_m is not None and len(df_m) > 60:
+                df_idx = df_m.copy()
+                tcol = 'time' if 'time' in df_idx.columns else ('timestamp' if 'timestamp' in df_idx.columns else None)
+                if tcol:
+                    df_idx.index = pd.to_datetime(df_idx[tcol], utc=True)
+                df_idx = df_idx.rename(columns={c: c.capitalize() for c in df_idx.columns if c.lower() in ('open', 'high', 'low', 'close', 'volume')})
+                interval = parse_timeframe_interval(tf)
+                if interval in ("2h", "4h"):
+                    df_idx = df_idx.resample(interval).agg({'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last', 'Volume': 'sum'}).dropna()
+                if len(df_idx) > 60:
+                    params_c = candidate.get("params") if isinstance(candidate.get("params"), dict) else {}
+                    fam_c = str(candidate.get("family") or macro_anchor)
+                    sig_c = compute_causal_signals(df_idx, family=fam_c, params=params_c, sid=cid, trig=str(sym_trigger), allow_short=(not bool(params_c.get("long_only", False))))
+                    if sig_c.get("mapped"):
+                        open_p = df_idx['Open'].values.astype(float)
+                        high_p = df_idx['High'].values.astype(float)
+                        low_p = df_idx['Low'].values.astype(float)
+                        close_p = df_idx['Close'].values.astype(float)
+                        atr_p = sig_c["atr"]
+                        buy_m = sig_c["buy"]
+                        sell_m = sig_c["sell"]
+                        exl_m = sig_c["exit_long"]
+                        exs_m = sig_c["exit_short"]
+                        sl_m = float(candidate.get('sl_atr_mult') or sig_c["sl_mult"])
+                        tp_m = float(candidate.get('tp_atr_mult') or sig_c["tp_mult"])
+                        risk_per_trade = 500.0 if is_prop else 10.0
+                        friction = 0.0012 if asset in ("BTC", "ETH", "SOL") else (0.00015 if is_prop else 0.0002)
+                        timestamps = df_idx.index
+                        new_trades_list = []
+                        in_pos = 0
+                        entry_px = sl_px = tp_px = 0.0
+                        bars_held = 0
+                        entry_t = None
+                        pending_dir = 0
+                        pending_atr = 0.0
+                        for i in range(50, len(close_p)):
+                            cur_t = str(timestamps[i]).replace('T', ' ')[:19]
+                            if in_pos == 0 and pending_dir != 0:
+                                in_pos = pending_dir
+                                entry_px = open_p[i]
+                                sl_dist = max(entry_px * 0.002, sl_m * pending_atr)
+                                tp_dist = max(entry_px * 0.003, tp_m * pending_atr)
+                                sl_px = entry_px - sl_dist if in_pos == 1 else entry_px + sl_dist
+                                tp_px = entry_px + tp_dist if in_pos == 1 else entry_px - tp_dist
+                                bars_held = 0
+                                entry_t = cur_t
+                                pending_dir = 0
+                            if in_pos != 0:
+                                bars_held += 1
+                                exit_trade = False
+                                exit_px = 0.0
+                                if in_pos == 1:
+                                    if low_p[i] <= sl_px:
+                                        exit_px = open_p[i] if open_p[i] < sl_px else sl_px; exit_trade = True
+                                    elif high_p[i] >= tp_px:
+                                        exit_px = open_p[i] if open_p[i] > tp_px else tp_px; exit_trade = True
+                                    elif i > 0 and exl_m[i - 1]:
+                                        exit_px = open_p[i]; exit_trade = True
+                                    elif bars_held >= 360:
+                                        exit_px = close_p[i]; exit_trade = True
+                                else:
+                                    if high_p[i] >= sl_px:
+                                        exit_px = open_p[i] if open_p[i] > sl_px else sl_px; exit_trade = True
+                                    elif low_p[i] <= tp_px:
+                                        exit_px = open_p[i] if open_p[i] < tp_px else tp_px; exit_trade = True
+                                    elif i > 0 and exs_m[i - 1]:
+                                        exit_px = open_p[i]; exit_trade = True
+                                    elif bars_held >= 360:
+                                        exit_px = close_p[i]; exit_trade = True
+                                if exit_trade:
+                                    sl_dist_e = max(abs(entry_px - sl_px), entry_px * 0.002)
+                                    shares = risk_per_trade / sl_dist_e
+                                    gross_pnl = ((exit_px - entry_px) * in_pos) * shares
+                                    comm = entry_px * shares * friction
+                                    net_pnl = gross_pnl - comm
+                                    ret_pct = ((exit_px - entry_px) * in_pos / entry_px) * 100.0
+                                    new_trades_list.append({
+                                        'trade_id': f"{cid}-{len(new_trades_list)+1:03d}",
+                                        'strategy_id': cid,
+                                        'strategy_name': f"{asset} {fam_c} ({mode})",
+                                        'asset': asset,
+                                        'direction': 'LONG' if in_pos == 1 else 'SHORT',
+                                        'entry_time': entry_t,
+                                        'exit_time': cur_t,
+                                        'entry_price': round(entry_px, 4),
+                                        'tp_price': round(tp_px, 4),
+                                        'sl_price': round(sl_px, 4),
+                                        'exit_price': round(exit_px, 4),
+                                        'shares': round(shares, 4),
+                                        'fees_usd': round(comm, 2),
+                                        'gross_pnl_usd': round(gross_pnl, 2),
+                                        'net_pnl_usd': round(net_pnl, 2),
+                                        'return_pct': round(ret_pct, 2),
+                                        'exit_reason': 'TP Alcanzado' if net_pnl > 0 else 'SL/Exit Causal',
+                                        'status': 'CLOSED'
+                                    })
+                                    in_pos = 0
+                            if in_pos == 0 and pending_dir == 0:
+                                cur_atr = atr_p[i] if (not np.isnan(atr_p[i]) and atr_p[i] > 0) else close_p[i] * 0.005
+                                if buy_m[i]:
+                                    pending_dir = 1; pending_atr = cur_atr
+                                elif sell_m[i]:
+                                    pending_dir = -1; pending_atr = cur_atr
                         trades.extend(new_trades_list)
                         trades.sort(key=lambda x: str(x.get('exit_time', '')))
                         hist_data['trades'] = trades
                         hist_data['total_trades'] = len(trades)
                         with open(hist_file, 'w', encoding='utf-8') as f:
                             json.dump(hist_data, f, indent=2, ensure_ascii=False)
-                        print(f"[OK] Inyectados {len(new_trades_list)} trades de backtest en {hist_file} para {cid}.")
+                        print(f"[OK] Inyectados {len(new_trades_list)} trades causales en {hist_file} para {cid}.")
         except Exception as e:
-            print(f"[WARN] No se pudieron inyectar trades de backtest para {cid}: {e}")
+            print(f"[WARN] No se pudieron inyectar trades causales para {cid}: {e}")
 
     # 2. Generar Ficha Técnica en Obsidian (/library/strategies/)
     STRAT_DIR.mkdir(parents=True, exist_ok=True)

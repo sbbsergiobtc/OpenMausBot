@@ -3012,12 +3012,12 @@
             <div class="flex flex-wrap items-center gap-2 mb-1.5">
               <span class="badge-brand-indigo font-mono" id="la-badge-mt5">CUENTA MT5 #53149480 ($1,000,000 DEMO)</span>
               <span class="badge-success-live font-mono" id="la-badge-risk">RIESGO 0.1% COMPUESTO DINÁMICO</span>
-              <span class="badge-neutral-soft font-mono" id="la-badge-magics">107 MAGIC NUMBERS ÚNICOS CRC32</span>
+              <span class="badge-neutral-soft font-mono" id="la-badge-magics">-- MAGIC NUMBERS ÚNICOS CRC32</span>
               <span class="text-[11px] font-mono text-[#6E6E73]" id="la-last-sync-badge">Sincronizando...</span>
             </div>
             <h3 class="text-base font-bold text-[#1D1D1F] flex items-center gap-2">
               <i class="fa-solid fa-layer-group text-[#3C45A5]"></i>
-              <span>Monitor Masivo Libro A · Evaluación Individual en Entorno Real (107 Estrategias)</span>
+              <span>Monitor Masivo Libro A · Evaluación Individual en Entorno Real (<span id="la-header-total-strats">--</span> Estrategias Auditadas)</span>
             </h3>
             <p class="text-xs text-[#6E6E73] mt-0.5">
               TradFi ejecutado en vivo sobre ICMarkets MT5 (#53149480) + Crypto ejecutado sobre Orderbook L1 de Hyperliquid DEX con Magic Number único por estrategia y tamaño 0.1% del equity vivo.
@@ -3076,7 +3076,7 @@
         <!-- Filtros + Buscador Libro A -->
         <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 pt-1">
           <div class="segmented-control flex-wrap">
-            <button id="la-filter-ALL" onclick="filterLibroAMassive('ALL')" class="segmented-pill active">Todas (107)</button>
+            <button id="la-filter-ALL" onclick="filterLibroAMassive('ALL')" class="segmented-pill active">Todas (--)</button>
             <button id="la-filter-OPEN" onclick="filterLibroAMassive('OPEN')" class="segmented-pill">Con Posición Abierta (0)</button>
             <button id="la-filter-MT5" onclick="filterLibroAMassive('MT5')" class="segmented-pill">TradFi MT5 (#53149480)</button>
             <button id="la-filter-CRYPTO" onclick="filterLibroAMassive('CRYPTO')" class="segmented-pill">Crypto Hyperliquid L1</button>
@@ -3090,7 +3090,7 @@
           </div>
         </div>
 
-        <!-- Tabla Scrollable 107 Estrategias Libro A -->
+        <!-- Tabla Scrollable Estrategias Auditadas Libro A -->
         <div class="overflow-x-auto max-h-[520px] overflow-y-auto rounded-xl border border-[#E5E5EA]">
           <table id="table-libro-a-massive" class="w-full text-left text-xs font-mono whitespace-nowrap">
             <thead class="bg-[#FAFAFC] sticky top-0 z-10 text-[#6E6E73] border-b border-[#E5E5EA] uppercase text-[10px]">
@@ -3111,7 +3111,7 @@
               </tr>
             </thead>
             <tbody id="libro-a-massive-tbody" class="divide-y divide-[#F2F2F7]">
-              <tr><td colspan="13" class="text-center py-6 text-[#6E6E73]">Cargando 107 estrategias del Monitor Masivo Libro A...</td></tr>
+              <tr><td colspan="13" class="text-center py-6 text-[#6E6E73]">Cargando estrategias auditadas del Monitor Masivo Libro A...</td></tr>
             </tbody>
           </table>
         </div>
@@ -9478,6 +9478,7 @@
       setTxt('la-kpi-crypto-eq', `$${cryptoEq.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} USDC`);
       setTxt('la-kpi-crypto-risk', `0.1% = $${cryptoRisk.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`);
       setTxt('la-kpi-strats', `${strats.length} / ${sum.total_strategies || strats.length}`);
+      setTxt('la-header-total-strats', String(strats.length));
       setTxt('la-kpi-magics', `${sum.unique_magic_numbers || strats.length} Magic #`);
 
       const openList = data.open_positions || [];

@@ -5,6 +5,7 @@ Evalua TODAS las estrategias auditadas individualmente en tiempo real
 con riesgo dinamico del 0.1% del equity vivo por trade (efecto compuesto)
 y Magic Number unico persistido por estrategia.
 """
+import argparse
 import os
 import sys
 import json
@@ -34,6 +35,10 @@ RISK_PCT = 0.001  # 0.1% del equity vivo por trade (efecto compuesto)
 INITIAL_POOL_EQUITY = 1000000.0
 STRAT_VIRTUAL_BASE = 1000.0
 TESTNET_TITULAR_STRATS = {"STRAT-20261024-028", "CAP-20261107-001", "CAP-20261107-002"}
+TESTNET_TITULAR_ALLOCATION_USD = 500.0
+TESTNET_RISK_PCT = 0.01  # 1.0% sobre 500 USDC = $5.00 por trade
+TESTNET_MAX_DD_PCT = 5.0  # Kill-Switch inmediato si cae >= 5% desde 500 USDC (<= $475.00)
+TESTNET_MIN_EQUITY_USD = round(TESTNET_TITULAR_ALLOCATION_USD * (1.0 - TESTNET_MAX_DD_PCT / 100.0), 2)
 STATE_PATH = "/root/AlgrokQuant/data/paper_trades/libro_a_massive_state.json"
 ORCH_PATH = "/root/AlgrokQuant/data/paper_trades/regime_orchestrator_state.json"
 PFT_PATH = "/root/AlgrokQuant/data/paper_trades/prop_firm_forward_test_state.json"
@@ -44,12 +49,12 @@ def mt5_get(endpoint, params=None):
     last_err = "unknown error"
     for attempt in range(2):
         try:
-            r = requests.get(f"{MT5_URL}{endpoint}", params=params or {}, timeout=20)
+            r = requests.get(f"{MT5_URL}{endpoint}", params=params or {}, timeout=6)
             return r.json()
         except Exception as e:
             last_err = str(e)
             if attempt == 0:
-                time.sleep(1.5)
+                time.sleep(0.5)
     return {"status": "error", "message": last_err}
 
 
@@ -216,23 +221,32 @@ def _ensure_strat_entry(state, strat):
             "last_eval_utc": None,
         }
     else:
-        state["strategies"][sid]["magic_number"] = magic
+        ent = state["strategies"][sid]
+        ent["magic_number"] = magic
+        for k_def, v_def in (("trades", 0), ("wins", 0), ("losses", 0), ("win_rate", 0.0), ("profit_factor", 0.0), ("gross_win", 0.0), ("gross_loss", 0.0)):
+            ent.setdefault(k_def, v_def)
     return state["strategies"][sid]
 
 
-def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_usd=0.0):
+def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_usd=0.0, direct_testnet=False):
     pos = entry["open_position"]
     if not pos:
         return
     base_eq = float(entry.get("virtual_base") or STRAT_VIRTUAL_BASE)
-    if base_eq > 5000.0:
-        base_eq = STRAT_VIRTUAL_BASE
-        entry["virtual_base"] = STRAT_VIRTUAL_BASE
-    raw_risk = float(pos.get("risk_usd") or (INITIAL_POOL_EQUITY * RISK_PCT))
-    strat_risk = round(max(float(entry.get("equity") or base_eq) * RISK_PCT, 0.01), 4)
-    scale = strat_risk / max(raw_risk, 1e-6)
-    strat_pnl = round(float(pnl_usd) * scale, 2)
-    strat_fee = round(float(fees_usd or 0.0) * scale, 2)
+    if direct_testnet:
+        strat_risk = round(float(pos.get("risk_usd") or (TESTNET_TITULAR_ALLOCATION_USD * TESTNET_RISK_PCT)), 2)
+        raw_risk = strat_risk
+        strat_pnl = round(float(pnl_usd), 2)
+        strat_fee = round(float(fees_usd or 0.0), 2)
+    else:
+        if base_eq > 5000.0:
+            base_eq = STRAT_VIRTUAL_BASE
+            entry["virtual_base"] = STRAT_VIRTUAL_BASE
+        raw_risk = float(pos.get("risk_usd") or (INITIAL_POOL_EQUITY * RISK_PCT))
+        strat_risk = round(max(float(entry.get("equity") or base_eq) * RISK_PCT, 0.01), 4)
+        scale = strat_risk / max(raw_risk, 1e-6)
+        strat_pnl = round(float(pnl_usd) * scale, 2)
+        strat_fee = round(float(fees_usd or 0.0) * scale, 2)
 
     entry["trades"] += 1
     entry["pnl_usd"] = round(float(entry.get("pnl_usd") or 0.0) + strat_pnl, 2)
@@ -254,7 +268,7 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_
         entry["profit_factor"] = 99.0
 
     peak_eq = float(entry.get("peak_equity") or base_eq)
-    if peak_eq > 5000.0:
+    if peak_eq > 5000.0 or (direct_testnet and peak_eq > 500.0):
         peak_eq = base_eq
     if entry["equity"] > peak_eq:
         peak_eq = entry["equity"]
@@ -306,28 +320,33 @@ def _compute_mt5_lots(sym_info, sl_dist, risk_usd=1000.0):
 def _apply_libro_a_to_item(item, la):
     if not isinstance(item, dict) or not isinstance(la, dict):
         return False
+    eq_v = la.get("equity", la.get("virtual_base", STRAT_VIRTUAL_BASE))
+    roi_v = la.get("roi_pct", 0.0)
+    tr_v = la.get("trades", 0)
+    wr_v = la.get("win_rate", 0.0)
+    pf_v = la.get("profit_factor", 0.0)
     item["magic_number"] = la.get("magic_number")
-    item["book_a_equity"] = la["equity"]
-    item["book_a_roi_pct"] = la["roi_pct"]
-    item["book_a_trades"] = la["trades"]
-    item["book_a_win_rate"] = la["win_rate"]
-    item["book_a_pf"] = la["profit_factor"]
+    item["book_a_equity"] = eq_v
+    item["book_a_roi_pct"] = roi_v
+    item["book_a_trades"] = tr_v
+    item["book_a_win_rate"] = wr_v
+    item["book_a_pf"] = pf_v
     item["book_a_max_dd_pct"] = la.get("max_dd_pct", 0.0)
     item["book_a_last_signal"] = la.get("last_signal", "HOLD")
     item["book_a_open_position"] = la.get("open_position")
-    if la.get("trades", 0) > 0 or la.get("open_position") is not None:
-        item["individual_equity_usd"] = la["equity"]
-        item["individual_roi_pct"] = la["roi_pct"]
+    if tr_v > 0 or la.get("open_position") is not None:
+        item["individual_equity_usd"] = eq_v
+        item["individual_roi_pct"] = roi_v
         ind_b = item.get("individual_book")
         if not isinstance(ind_b, dict):
             ind_b = {}
             item["individual_book"] = ind_b
         ind_b["initial_balance"] = la.get("virtual_base", STRAT_VIRTUAL_BASE)
-        ind_b["equity_usd"] = la["equity"]
-        ind_b["current_equity"] = la["equity"]
-        ind_b["net_pnl_usd"] = la.get("pnl_usd", round(la["equity"] - la.get("virtual_base", STRAT_VIRTUAL_BASE), 2))
-        ind_b["net_roi_pct"] = la["roi_pct"]
-        ind_b["trades_count"] = la["trades"]
+        ind_b["equity_usd"] = eq_v
+        ind_b["current_equity"] = eq_v
+        ind_b["net_pnl_usd"] = la.get("pnl_usd", round(eq_v - la.get("virtual_base", STRAT_VIRTUAL_BASE), 2))
+        ind_b["net_roi_pct"] = roi_v
+        ind_b["trades_count"] = tr_v
         ind_b["max_dd_pct"] = la.get("max_dd_pct", 0.0)
     return True
 
@@ -380,13 +399,62 @@ def sync_dashboard_states(libro_a_state):
             print(f"[WARN] Error syncing {path}: {e}")
 
 
-def run_cycle():
+def _find_latest_close_fill(tn_state, asset, entry_time_iso=""):
+    """Busca el fill de cierre más reciente en Hyperliquid Testnet para un activo."""
+    if not isinstance(tn_state, dict):
+        return {}
+    clean_coin = str(asset or "").upper().split("/")[0].replace("-PERP", "").strip()
+    for fl in tn_state.get("recent_fills") or []:
+        fl_coin = str(fl.get("coin") or fl.get("symbol") or "").upper().split("-")[0].strip()
+        if fl_coin != clean_coin:
+            continue
+        dir_label = str(fl.get("dir_label") or "")
+        if not dir_label.startswith("Close") and float(fl.get("closed_pnl") or 0.0) == 0.0:
+            continue
+        ts = str(fl.get("timestamp") or "")
+        if entry_time_iso and ts and ts < entry_time_iso:
+            continue
+        return fl
+    return {}
+
+
+def run_cycle(data_cache=None, sync_disk=True, quiet=False):
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     state = load_state()
     state["last_run_utc"] = now_iso
 
     strategies = load_all_audited_strategies()
-    print(f"[{now_iso}] Libro A Massive Daemon: {len(strategies)} estrategias auditadas cargadas.")
+    active_sids = {s["strategy_id"] for s in strategies}
+    pruned_sids = [
+        sid for sid in list(state.get("strategies", {}).keys())
+        if sid not in active_sids
+    ]
+    for sid in pruned_sids:
+        state["strategies"].pop(sid, None)
+        state.get("magic_map", {}).pop(sid, None)
+    if pruned_sids:
+        sync_disk = True
+        print(f"  [PURGE] Podadas {len(pruned_sids)} estrategias no aprobadas/obsoletas de Libro A.")
+    if not quiet:
+        print(f"[{now_iso}] Libro A Massive Daemon: {len(strategies)} estrategias auditadas cargadas.")
+
+    tn_state = {}
+    hl_live_positions_by_coin = {}
+    hl_sub_by_coin = {}
+    try:
+        tn_res = get_testnet_state(max_age_sec=0.0)
+        if isinstance(tn_res, dict) and tn_res.get("connected"):
+            tn_state = tn_res
+            for p in tn_state.get("open_positions") or []:
+                c = str(p.get("coin") or "").upper()
+                if c:
+                    hl_live_positions_by_coin[c] = p
+            for sub in (tn_state.get("subaccounts") or {}).values():
+                c = str(sub.get("coin") or "").upper()
+                if c:
+                    hl_sub_by_coin[c] = sub
+    except Exception as e:
+        print(f"  [WARN] HL Testnet pre-reconciliation error: {e}")
 
     # Check MT5 Bridge & 53149480 account
     mt5_acc = mt5_get("/account", {"account": LIBRO_A_ACCOUNT})
@@ -400,10 +468,12 @@ def run_cycle():
         pos_res = mt5_get("/positions", {"account": LIBRO_A_ACCOUNT})
         for p in pos_res.get("positions", []):
             open_tickets[int(p["ticket"])] = p
-        print(f"  [MT5 #{LIBRO_A_ACCOUNT}] Online | Balance: {mt5_acc['account'].get('balance')} | Equity: {mt5_equity} | Risk 0.1%: ${mt5_equity * RISK_PCT:,.2f} | Open Pos: {len(open_tickets)}")
+        if not quiet:
+            print(f"  [MT5 #{LIBRO_A_ACCOUNT}] Online | Balance: {mt5_acc['account'].get('balance')} | Equity: {mt5_equity} | Risk 0.1%: ${mt5_equity * RISK_PCT:,.2f} | Open Pos: {len(open_tickets)}")
     else:
         mt5_equity = float(state.get("mt5_account_info", {}).get("equity") or INITIAL_POOL_EQUITY)
-        print(f"  [MT5 #{LIBRO_A_ACCOUNT}] Offline/Unavailable: {mt5_acc.get('message')}")
+        if not quiet:
+            print(f"  [MT5 #{LIBRO_A_ACCOUNT}] Offline/Unavailable: {mt5_acc.get('message')}")
 
     tradfi_risk_usd = round(max(mt5_equity * RISK_PCT, 1.0), 2)
     crypto_pool_equity = float(state.get("crypto_pool_equity", INITIAL_POOL_EQUITY))
@@ -411,7 +481,8 @@ def run_cycle():
     state["current_tradfi_risk_usd"] = tradfi_risk_usd
     state["current_crypto_risk_usd"] = crypto_risk_usd
 
-    data_cache = MarketDataCache()
+    if data_cache is None:
+        data_cache = MarketDataCache()
     opened_count = 0
     closed_count = 0
 
@@ -422,16 +493,89 @@ def run_cycle():
         entry["last_eval_utc"] = now_iso
 
         is_crypto = asset in CRYPTO_ASSETS
+        is_titular = sid in TESTNET_TITULAR_STRATS
         mt5_sym = ASSET_TO_MT5.get(asset)
 
-        # 1. Fetch candles & evaluate signal
-        df = data_cache.get_candles(asset, strat["timeframe"])
-        sig_res = evaluate_strategy_signal(strat, df)
+        pos = entry["open_position"]
+
+        # 1. Fetch candles & evaluate signal en su temporalidad real
+        df = data_cache.get_candles(
+            asset,
+            strat["timeframe"],
+            use_testnet_feed=is_titular,
+            ttl_override=3.0 if is_titular else 30.0,
+        )
+        open_dir = pos.get("direction") if isinstance(pos, dict) else None
+        sig_res = evaluate_strategy_signal(strat, df, open_direction=open_dir)
         sig = sig_res["signal"]
         entry["last_signal"] = sig
 
-        # 2. Check existing open position
-        pos = entry["open_position"]
+        # 2. Check existing open position & Kill-Switch del 5% en tiempo real
+        sub_info = hl_sub_by_coin.get(asset, {}) if is_titular else {}
+        sub_eq = float(sub_info.get("equity") or 0.0) if is_titular else 0.0
+        if is_titular:
+            entry["virtual_base"] = TESTNET_TITULAR_ALLOCATION_USD
+            entry["timeframe"] = strat["timeframe"]
+            if sub_eq < 20.0:
+                sub_eq = float(entry.get("equity") or TESTNET_TITULAR_ALLOCATION_USD)
+                if sub_eq <= 0 or sub_eq > 1500.0:
+                    sub_eq = TESTNET_TITULAR_ALLOCATION_USD
+            else:
+                entry["equity"] = round(sub_eq, 2)
+                entry["pnl_usd"] = round(sub_eq - TESTNET_TITULAR_ALLOCATION_USD, 2)
+                entry["roi_pct"] = round((entry["pnl_usd"] / TESTNET_TITULAR_ALLOCATION_USD) * 100.0, 2)
+
+            # Kill-Switch 5% en tiempo real con cierre inmediato
+            if tn_state.get("connected") and sub_eq <= TESTNET_MIN_EQUITY_USD:
+                if entry.get("status") != "KILL_SWITCH_5PCT_PAUSED":
+                    print(f"  [HL KILL-SWITCH 5%] {sid} ({asset}) activado: equity=${sub_eq:.2f} <= ${TESTNET_MIN_EQUITY_USD:.2f}")
+                entry["status"] = "KILL_SWITCH_5PCT_PAUSED"
+                if asset in hl_live_positions_by_coin or pos is not None:
+                    tn_kill = close_testnet_market(asset, sz=pos.get("testnet_sz") if pos else None)
+                    print(f"  [HL KILL-SWITCH CLOSE] {sid} ({asset}) -> {tn_kill}")
+                    tn_after = get_testnet_state(max_age_sec=0.0) or tn_state
+                    after_sub = next((s for s in (tn_after.get("subaccounts") or {}).values() if str(s.get("coin") or "").upper() == asset), {})
+                    after_eq = float(after_sub.get("equity") or sub_eq)
+                    if pos is not None:
+                        close_fill = _find_latest_close_fill(tn_after, asset, pos.get("entry_time", ""))
+                        exit_px = float(tn_kill.get("avg_px") or close_fill.get("price") or sig_res.get("price") or pos["entry_price"])
+                        real_net_pnl = float(close_fill.get("net_pnl_usd") or 0.0)
+                        fill_fee = float(close_fill.get("fee_usd") or 0.0)
+                        _record_closed_trade(
+                            entry, exit_px, real_net_pnl, "KILL_SWITCH_5PCT_CLOSE", now_iso,
+                            fees_usd=fill_fee, direct_testnet=True,
+                        )
+                        _append_hl_trade_history({
+                            "source": "LIBRO_A_MASSIVE",
+                            "trade_id": pos.get("ticket"),
+                            "strategy": sid,
+                            "strategy_id": sid,
+                            "magic_number": entry.get("magic_number"),
+                            "symbol": f"{asset}-PERP",
+                            "direction": "LONG" if pos["direction"] == "BUY" else "SHORT",
+                            "venue": "HYPERLIQUID_TESTNET",
+                            "subaccount": pos.get("subaccount") or sub_info.get("name"),
+                            "entry_time": pos["entry_time"],
+                            "exit_time": now_iso,
+                            "entry_price": pos["entry_price"],
+                            "exit_price": exit_px,
+                            "sl_price": pos.get("sl_price"),
+                            "tp_price": pos.get("tp_price"),
+                            "qty": pos.get("lots"),
+                            "size_usdc": round(float(pos.get("lots") or 0.0) * float(pos["entry_price"]), 2),
+                            "fees": round(fill_fee, 4),
+                            "pnl_usdc": round(real_net_pnl, 4),
+                            "pnl_usd": round(real_net_pnl, 4),
+                            "reason": "KILL_SWITCH_5PCT_CLOSE",
+                        })
+                    entry["equity"] = round(after_eq, 2)
+                    entry["pnl_usd"] = round(after_eq - TESTNET_TITULAR_ALLOCATION_USD, 2)
+                    entry["roi_pct"] = round((entry["pnl_usd"] / TESTNET_TITULAR_ALLOCATION_USD) * 100.0, 2)
+                    entry["open_position"] = None
+                    hl_live_positions_by_coin.pop(asset, None)
+                    closed_count += 1
+                continue
+
         if pos is not None:
             if not is_crypto and pos.get("ticket"):
                 tkt = int(pos["ticket"])
@@ -454,6 +598,102 @@ def run_cycle():
                         _record_closed_trade(entry, exit_px, total_profit, "SIGNAL_EXIT", now_iso)
                         closed_count += 1
                         print(f"  [EXIT MT5] {sid} Ticket {tkt} | PnL: ${total_profit:.2f}")
+            elif is_crypto and is_titular:
+                # Reconciliación real con Hyperliquid Testnet (sin cierres simulados por yfinance)
+                d_dir = pos["direction"]
+                if tn_state.get("connected") and asset not in hl_live_positions_by_coin:
+                    close_fill = _find_latest_close_fill(tn_state, asset, pos.get("entry_time", ""))
+                    exit_px = float(close_fill.get("price") or sig_res.get("price") or pos["entry_price"])
+                    real_net_pnl = float(close_fill.get("net_pnl_usd") or 0.0)
+                    fill_fee = float(close_fill.get("fee_usd") or 0.0)
+                    _record_closed_trade(
+                        entry,
+                        exit_px,
+                        real_net_pnl,
+                        "HL_NATIVE_SL_TP",
+                        now_iso,
+                        fees_usd=fill_fee,
+                        direct_testnet=True,
+                    )
+                    entry["last_close_epoch"] = time.time()
+                    if sub_info.get("equity") is not None and float(sub_info.get("equity") or 0.0) >= 20.0:
+                        entry["equity"] = round(sub_eq, 2)
+                        entry["pnl_usd"] = round(sub_eq - TESTNET_TITULAR_ALLOCATION_USD, 2)
+                        entry["roi_pct"] = round((entry["pnl_usd"] / TESTNET_TITULAR_ALLOCATION_USD) * 100.0, 2)
+                    _append_hl_trade_history({
+                        "source": "LIBRO_A_MASSIVE",
+                        "trade_id": pos.get("ticket"),
+                        "strategy": sid,
+                        "strategy_id": sid,
+                        "magic_number": entry.get("magic_number"),
+                        "symbol": f"{asset}-PERP",
+                        "direction": "LONG" if d_dir == "BUY" else "SHORT",
+                        "venue": "HYPERLIQUID_TESTNET",
+                        "subaccount": pos.get("subaccount") or sub_info.get("name"),
+                        "entry_time": pos["entry_time"],
+                        "exit_time": now_iso,
+                        "entry_price": pos["entry_price"],
+                        "exit_price": exit_px,
+                        "sl_price": pos.get("sl_price"),
+                        "tp_price": pos.get("tp_price"),
+                        "qty": pos.get("lots"),
+                        "size_usdc": round(float(pos.get("lots") or 0.0) * float(pos["entry_price"]), 2),
+                        "fees": round(fill_fee, 4),
+                        "pnl_usdc": round(real_net_pnl, 4),
+                        "pnl_usd": round(real_net_pnl, 4),
+                        "reason": "HL_NATIVE_SL_TP",
+                    })
+                    closed_count += 1
+                    print(f"  [HL NATIVE SL/TP RECONCILED] {sid} ({asset}) @ {exit_px} | Net PnL: ${real_net_pnl:.2f} | Fee: ${fill_fee:.2f}")
+                elif sig == "EXIT" and tn_state.get("connected") and asset in hl_live_positions_by_coin:
+                    tn_close = close_testnet_market(asset, sz=pos.get("testnet_sz"))
+                    print(f"  [HL TESTNET CLOSE] {sid} ({asset}) -> {tn_close}")
+                    if tn_close.get("ok"):
+                        tn_after = get_testnet_state(max_age_sec=0.0) or tn_state
+                        close_fill = _find_latest_close_fill(tn_after, asset, pos.get("entry_time", ""))
+                        exit_px = float(tn_close.get("avg_px") or close_fill.get("price") or sig_res.get("price") or pos["entry_price"])
+                        real_net_pnl = float(close_fill.get("net_pnl_usd") or 0.0)
+                        fill_fee = float(close_fill.get("fee_usd") or 0.0)
+                        _record_closed_trade(
+                            entry,
+                            exit_px,
+                            real_net_pnl,
+                            "SIGNAL_EXIT",
+                            now_iso,
+                            fees_usd=fill_fee,
+                            direct_testnet=True,
+                        )
+                        entry["last_close_epoch"] = time.time()
+                        after_sub = next((s for s in (tn_after.get("subaccounts") or {}).values() if str(s.get("coin") or "").upper() == asset), {})
+                        after_eq = float(after_sub.get("equity") or 0.0)
+                        if after_eq >= 20.0:
+                            entry["equity"] = round(after_eq, 2)
+                            entry["pnl_usd"] = round(after_eq - TESTNET_TITULAR_ALLOCATION_USD, 2)
+                            entry["roi_pct"] = round((entry["pnl_usd"] / TESTNET_TITULAR_ALLOCATION_USD) * 100.0, 2)
+                        _append_hl_trade_history({
+                            "source": "LIBRO_A_MASSIVE",
+                            "trade_id": pos.get("ticket"),
+                            "strategy": sid,
+                            "strategy_id": sid,
+                            "magic_number": entry.get("magic_number"),
+                            "symbol": f"{asset}-PERP",
+                            "direction": "LONG" if d_dir == "BUY" else "SHORT",
+                            "venue": "HYPERLIQUID_TESTNET",
+                            "subaccount": pos.get("subaccount") or sub_info.get("name"),
+                            "entry_time": pos["entry_time"],
+                            "exit_time": now_iso,
+                            "entry_price": pos["entry_price"],
+                            "exit_price": exit_px,
+                            "sl_price": pos.get("sl_price"),
+                            "tp_price": pos.get("tp_price"),
+                            "qty": pos.get("lots"),
+                            "size_usdc": round(float(pos.get("lots") or 0.0) * float(pos["entry_price"]), 2),
+                            "fees": round(fill_fee, 4),
+                            "pnl_usdc": round(real_net_pnl, 4),
+                            "pnl_usd": round(real_net_pnl, 4),
+                            "reason": "SIGNAL_EXIT",
+                        })
+                        closed_count += 1
             elif is_crypto and not df.empty:
                 # Crypto 24/7 SL/TP/EXIT check on live candle
                 hi, lo, cl = float(df["High"].iloc[-1]), float(df["Low"].iloc[-1]), float(df["Close"].iloc[-1])
@@ -571,6 +811,51 @@ def run_cycle():
                         # E.g. Market closed on weekend (retcode 10018) -> graceful skip
                         pass
 
+            elif is_crypto and is_titular:
+                bar_ts = sig_res.get("bar_ts")
+                sig_bar_key = f"{bar_ts}:{sig}" if bar_ts else None
+                if asset in hl_live_positions_by_coin:
+                    pass
+                elif sig_bar_key and sig_bar_key == entry.get("last_entry_bar_ts"):
+                    pass
+                elif entry.get("status") == "KILL_SWITCH_5PCT_PAUSED" or sub_eq <= TESTNET_MIN_EQUITY_USD:
+                    pass
+                else:
+                    tn_risk_usd = round(max(sub_eq * TESTNET_RISK_PCT, 1.5), 2)
+                    tn_open = open_testnet_market(asset, sig == "BUY", risk_usd=tn_risk_usd, sl_dist=sl_dist, tp_dist=tp_dist)
+                    print(f"  [HL TESTNET OPEN] {sid} ({asset}, tf={strat['timeframe']}, risk=${tn_risk_usd:.2f}) -> {tn_open}")
+                    if tn_open.get("ok"):
+                        exec_px = float(tn_open.get("avg_px") or px)
+                        sl_p = tn_open.get("sl_px") or round(exec_px - sl_dist if sig == "BUY" else exec_px + sl_dist, 6)
+                        tp_p = tn_open.get("tp_px") or round(exec_px + tp_dist if sig == "BUY" else exec_px - tp_dist, 6)
+                        magic = entry["magic_number"]
+                        hl_order_id = f"HL-{magic}-{int(datetime.datetime.now(datetime.timezone.utc).timestamp())}"
+                        entry["open_position"] = {
+                            "direction": sig,
+                            "symbol": f"{asset}-PERP",
+                            "venue": "HYPERLIQUID_TESTNET",
+                            "subaccount": tn_open.get("subaccount"),
+                            "subaccount_address": tn_open.get("subaccount_address"),
+                            "routing_mode": tn_open.get("routing_mode"),
+                            "lots": float(tn_open.get("total_sz") or 0.0),
+                            "risk_usd": tn_risk_usd,
+                            "magic_number": magic,
+                            "entry_price": round(exec_px, 6),
+                            "sl_price": sl_p,
+                            "tp_price": tp_p,
+                            "entry_time": now_iso,
+                            "ticket": hl_order_id,
+                            "reason": sig_res["reason"],
+                            "bar_ts": bar_ts,
+                            "testnet_oid": tn_open.get("oid"),
+                            "testnet_sz": tn_open.get("total_sz"),
+                            "testnet_sl_oid": tn_open.get("sl_oid"),
+                            "testnet_tp_oid": tn_open.get("tp_oid"),
+                        }
+                        entry["last_entry_bar_ts"] = sig_bar_key
+                        hl_live_positions_by_coin[asset] = entry["open_position"]
+                        opened_count += 1
+
             elif is_crypto:
                 quote = hl_get_l1_quote(asset, px)
                 exec_px = quote["ask"] if sig == "BUY" else quote["bid"]
@@ -599,49 +884,78 @@ def run_cycle():
                     "ticket": hl_order_id,
                     "reason": sig_res["reason"],
                 }
-                if sid in TESTNET_TITULAR_STRATS:
-                    tn_open = open_testnet_market(asset, sig == "BUY", risk_usd=10.0, sl_dist=sl_dist, tp_dist=tp_dist)
-                    if tn_open.get("ok"):
-                        entry["open_position"]["testnet_oid"] = tn_open.get("oid")
-                        entry["open_position"]["testnet_sz"] = tn_open.get("total_sz")
-                        entry["open_position"]["testnet_sl_oid"] = tn_open.get("sl_oid")
-                        entry["open_position"]["testnet_tp_oid"] = tn_open.get("tp_oid")
-                    print(f"  [HL TESTNET OPEN] {sid} ({asset}) -> {tn_open}")
                 opened_count += 1
                 print(f"  [OPEN HL L1] {sid} (magic={magic}) -> {sig} {qty} {quote['coin']}-PERP @ {exec_px:.4f} (spread={quote['spread_bps']}bps) | SL={sl_p:.4f} TP={tp_p:.4f} | ID={hl_order_id}")
 
-    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
-    with open(STATE_PATH, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
+    if sync_disk or opened_count > 0 or closed_count > 0:
+        os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+        with open(STATE_PATH, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
 
-    sync_dashboard_states(state)
-    try:
-        tn_state = get_testnet_state(max_age_sec=0.0)
-        if isinstance(tn_state, dict) and tn_state.get("connected"):
-            acc_path = "/root/AlgrokQuant/data/paper_trades/account_state.json"
-            acc_data = {}
-            if os.path.exists(acc_path):
-                with open(acc_path, "r", encoding="utf-8") as f:
-                    acc_data = json.load(f)
-            acc_data["balance"] = tn_state["balance"]
-            acc_data["equity"] = tn_state["equity"]
-            acc_data["withdrawable"] = tn_state["withdrawable"]
-            acc_data["open_positions"] = tn_state["open_positions_count"]
-            acc_data["realized_pnl"] = round(tn_state["balance"] - 999.0, 2)
-            acc_data["allocated_capital"] = 999.0
-            acc_data["address"] = tn_state["address"]
-            acc_data["exchange"] = "hyperliquid_testnet_live"
-            acc_data["updated_at"] = now_iso
-            with open(acc_path, "w", encoding="utf-8") as f:
-                json.dump(acc_data, f, indent=2)
-    except Exception as e:
-        print(f"[WARN] HL Testnet state sync: {e}")
-    try:
-        ensure_testnet_subaccounts(min_interval_sec=0.0 if closed_count > 0 else 1800.0)
-    except Exception as e:
-        print(f"[WARN] HL Subaccounts check: {e}")
-    print(f"[{now_iso}] Ciclo Libro A completado: {opened_count} abiertas, {closed_count} cerradas.")
+        sync_dashboard_states(state)
+        try:
+            if not tn_state:
+                tn_state = get_testnet_state(max_age_sec=0.0) or {}
+            if isinstance(tn_state, dict) and tn_state.get("connected"):
+                acc_path = "/root/AlgrokQuant/data/paper_trades/account_state.json"
+                acc_data = {}
+                if os.path.exists(acc_path):
+                    with open(acc_path, "r", encoding="utf-8") as f:
+                        acc_data = json.load(f)
+                acc_data["balance"] = tn_state["balance"]
+                acc_data["equity"] = tn_state["equity"]
+                acc_data["withdrawable"] = tn_state["withdrawable"]
+                acc_data["open_positions"] = tn_state["open_positions_count"]
+                acc_data["realized_pnl"] = round(tn_state["balance"] - 1757.97, 2)
+                acc_data["allocated_capital"] = 1500.0
+                acc_data["subaccounts"] = tn_state.get("subaccounts", {})
+                acc_data["address"] = tn_state["address"]
+                acc_data["exchange"] = "hyperliquid_testnet_live"
+                acc_data["updated_at"] = now_iso
+                with open(acc_path, "w", encoding="utf-8") as f:
+                    json.dump(acc_data, f, indent=2)
+        except Exception as e:
+            print(f"[WARN] HL Testnet state sync: {e}")
+        try:
+            ensure_testnet_subaccounts(min_interval_sec=0.0 if closed_count > 0 else 1800.0)
+        except Exception as e:
+            print(f"[WARN] HL Subaccounts check: {e}")
+
+    if (not quiet) or opened_count > 0 or closed_count > 0:
+        print(f"[{now_iso}] Ciclo Libro A completado: {opened_count} abiertas, {closed_count} cerradas.")
+    return opened_count, closed_count
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Libro A Real-Time Forward Test Daemon")
+    parser.add_argument("--daemon", action="store_true", help="Ejecución continua en tiempo real")
+    parser.add_argument("--interval", type=float, default=3.0, help="Intervalo en segundos entre ciclos")
+    args = parser.parse_args()
+
+    if not args.daemon:
+        run_cycle(sync_disk=True, quiet=False)
+        return
+
+    print(f"[START] Libro A Real-Time Daemon iniciado (intervalo={args.interval}s)", flush=True)
+    data_cache = MarketDataCache(ttl_sec=3.0)
+    last_disk_sync = 0.0
+    last_heartbeat = 0.0
+    while True:
+        t_start = time.time()
+        try:
+            do_sync = (t_start - last_disk_sync) >= 30.0
+            do_heartbeat = (t_start - last_heartbeat) >= 60.0
+            opened, closed = run_cycle(data_cache=data_cache, sync_disk=do_sync, quiet=(not do_heartbeat))
+            if do_sync or opened > 0 or closed > 0:
+                last_disk_sync = time.time()
+            if do_heartbeat:
+                last_heartbeat = time.time()
+        except Exception as e:
+            print(f"[ERROR] Ciclo Tiempo Real: {e}", flush=True)
+        elapsed = time.time() - t_start
+        sleep_s = max(0.5, args.interval - elapsed)
+        time.sleep(sleep_s)
 
 
 if __name__ == "__main__":
-    run_cycle()
+    main()

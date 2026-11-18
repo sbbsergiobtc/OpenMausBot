@@ -1,19 +1,43 @@
-"""Cliente autenticado para Hyperliquid Testnet (consulta en vivo + ejecución real)."""
+"""Cliente autenticado para Hyperliquid Testnet (consulta en vivo + ejecución real por subcuentas)."""
+import datetime as _dt
+import json
 import os
+import re
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 _ENV_PATH = "/root/AlgrokQuant/.env"
+_SUBACCOUNTS_STATE_PATH = "/root/AlgrokQuant/data/paper_trades/hl_subaccounts.json"
 _SZ_DECIMALS_DEFAULT = {"BTC": 5, "ETH": 4, "SOL": 2}
 _TITULAR_BY_COIN = {
     "SOL": "STRAT-20261024-028",
     "BTC": "CAP-20261107-001",
     "ETH": "CAP-20261107-002",
 }
+_SUBACCOUNT_BY_COIN: Dict[str, Dict[str, Any]] = {
+    "BTC": {
+        "name": "ALGROK_BTC",
+        "address": "0x73dd7aacf822eec60ce5d439ab19371224f59af8",
+        "strategy_id": "CAP-20261107-001",
+        "allocated_usd": 500.0,
+    },
+    "ETH": {
+        "name": "ALGROK_ETH",
+        "address": "0x80f598bd4b6ba66f3e8ddbc617728240ca815c5d",
+        "strategy_id": "CAP-20261107-002",
+        "allocated_usd": 500.0,
+    },
+    "SOL": {
+        "name": "ALGROK_SOL",
+        "address": "0xdbda84bae62b426077c1a2c506e53745754dac49",
+        "strategy_id": "STRAT-20261024-028",
+        "allocated_usd": 500.0,
+    },
+}
 _STATE_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 
 
-def _load_hl_creds() -> tuple[str, str]:
+def _load_hl_creds() -> Tuple[str, str]:
     addr = os.environ.get("HL_TESTNET_ACCOUNT_ADDRESS", "").strip()
     priv = os.environ.get("HL_TESTNET_PRIVATE_KEY", "").strip()
     if (not addr or not priv) and os.path.exists(_ENV_PATH):
@@ -30,7 +54,7 @@ def _load_hl_creds() -> tuple[str, str]:
     return addr, priv
 
 
-def _get_clients():
+def _get_clients(vault_address: Optional[str] = None):
     from eth_account import Account
     from hyperliquid.exchange import Exchange
     from hyperliquid.info import Info
@@ -41,12 +65,149 @@ def _get_clients():
         return None, None, ""
     info = Info(constants.TESTNET_API_URL, skip_ws=True, timeout=4.0)
     wallet = Account.from_key(priv)
-    exchange = Exchange(wallet, constants.TESTNET_API_URL, account_address=addr, timeout=6.0)
+    exchange = Exchange(
+        wallet,
+        constants.TESTNET_API_URL,
+        vault_address=vault_address,
+        account_address=addr,
+        timeout=6.0,
+    )
     return info, exchange, addr
 
 
+def resolve_execution_target(
+    info: Any, master_addr: str, coin: str
+) -> Tuple[Optional[str], float, str, str]:
+    """Resuelve la subcuenta on-chain asignada al activo (o fallback a libro virtual de 250 USDC)."""
+    clean_coin = str(coin or "").upper().split("/")[0].replace("-PERP", "").strip()
+    cfg = _SUBACCOUNT_BY_COIN.get(clean_coin)
+    if not cfg:
+        return None, 500.0, "VIRTUAL_SUBACCOUNT_500", "MASTER"
+
+    sub_addr = str(cfg["address"]).lower()
+    sub_name = str(cfg["name"])
+    allocated_usd = float(cfg.get("allocated_usd", 500.0))
+    try:
+        subs = info.query_sub_accounts(master_addr) or []
+        for s in subs:
+            s_user = str(s.get("subAccountUser") or "").lower()
+            s_name = str(s.get("name") or "")
+            if s_user == sub_addr or s_name == sub_name:
+                ms = (s.get("clearinghouseState") or {}).get("marginSummary") or {}
+                sub_eq = float(ms.get("accountValue") or 0.0)
+                if sub_eq >= 20.0:
+                    return str(s.get("subAccountUser") or cfg["address"]), sub_eq, "SUBACCOUNT_ONCHAIN", sub_name
+                break
+    except Exception:
+        pass
+    return None, allocated_usd, "VIRTUAL_SUBACCOUNT_500", sub_name
+
+
+def _parse_positions(
+    us: Dict[str, Any], sub_name: str, sub_addr: str, coin_filter: Optional[str] = None
+) -> Tuple[List[Dict[str, Any]], float]:
+    positions: List[Dict[str, Any]] = []
+    total_unr = 0.0
+    for ap in (us or {}).get("assetPositions") or []:
+        pos = ap.get("position") or {}
+        szi = float(pos.get("szi") or 0.0)
+        if abs(szi) <= 0:
+            continue
+        coin = str(pos.get("coin") or "")
+        if coin_filter and coin != coin_filter:
+            continue
+        unr = float(pos.get("unrealizedPnl") or 0.0)
+        total_unr += unr
+        cfg = _SUBACCOUNT_BY_COIN.get(coin, {})
+        positions.append({
+            "symbol": f"{coin}-PERP",
+            "coin": coin,
+            "side": "BUY" if szi > 0 else "SELL",
+            "lots": abs(szi),
+            "entry_price": float(pos.get("entryPx") or 0.0),
+            "floating_pnl": round(unr, 4),
+            "margin_used": float(pos.get("marginUsed") or 0.0),
+            "venue": "HYPERLIQUID_TESTNET",
+            "branch": "CAPITAL_PROPIO",
+            "strategy": cfg.get("strategy_id") or _TITULAR_BY_COIN.get(coin, "STRAT-20261024-028"),
+            "subaccount": sub_name,
+            "subaccount_address": sub_addr,
+        })
+    return positions, total_unr
+
+
+def _parse_fills(
+    info: Any, target_addr: str, sub_name: str, sub_addr: str, limit: int = 80
+) -> List[Dict[str, Any]]:
+    fills_out: List[Dict[str, Any]] = []
+    try:
+        fills_raw = info.user_fills(target_addr) or []
+        grouped: Dict[Any, Dict[str, Any]] = {}
+        for fl in fills_raw[:150]:
+            oid = fl.get("oid")
+            coin = str(fl.get("coin") or "")
+            sz = float(fl.get("sz") or 0.0)
+            px = float(fl.get("px") or 0.0)
+            cpnl = float(fl.get("closedPnl") or 0.0)
+            fee = float(fl.get("fee") or 0.0)
+            t_ms = int(fl.get("time") or 0)
+            gkey = (sub_name, oid, coin, fl.get("dir"))
+            if gkey not in grouped:
+                cfg = _SUBACCOUNT_BY_COIN.get(coin, {})
+                grouped[gkey] = {
+                    "strategy_id": cfg.get("strategy_id") or _TITULAR_BY_COIN.get(coin, "STRAT-20261024-028"),
+                    "symbol": f"{coin}-PERP",
+                    "coin": coin,
+                    "direction": "BUY" if fl.get("side") == "B" else "SELL",
+                    "dir_label": str(fl.get("dir") or ""),
+                    "lots": 0.0,
+                    "_px_sz": 0.0,
+                    "closed_pnl": 0.0,
+                    "fee_usd": 0.0,
+                    "t_ms": t_ms,
+                    "oid": oid,
+                    "venue": "HYPERLIQUID_TESTNET",
+                    "subaccount": sub_name,
+                    "subaccount_address": sub_addr,
+                }
+            g = grouped[gkey]
+            g["lots"] += sz
+            g["_px_sz"] += px * sz
+            g["closed_pnl"] += cpnl
+            g["fee_usd"] += fee
+            if t_ms > g["t_ms"]:
+                g["t_ms"] = t_ms
+        for g in grouped.values():
+            tot_sz = g["lots"]
+            avg_px = (g["_px_sz"] / tot_sz) if tot_sz > 0 else 0.0
+            ts_iso = _dt.datetime.fromtimestamp(g["t_ms"] / 1000.0, tz=_dt.timezone.utc).isoformat() if g["t_ms"] else ""
+            cpnl = round(g["closed_pnl"], 4)
+            fee = round(g["fee_usd"], 4)
+            fills_out.append({
+                "strategy_id": g["strategy_id"],
+                "symbol": g["symbol"],
+                "coin": g["coin"],
+                "direction": g["direction"],
+                "dir_label": g["dir_label"],
+                "lots": round(tot_sz, 6),
+                "price": round(avg_px, 6),
+                "closed_pnl": cpnl,
+                "fee_usd": fee,
+                "net_pnl_usd": round(cpnl - fee, 4),
+                "timestamp": ts_iso,
+                "oid": g["oid"],
+                "venue": g["venue"],
+                "subaccount": g["subaccount"],
+                "subaccount_address": g["subaccount_address"],
+            })
+        fills_out.sort(key=lambda x: x["timestamp"], reverse=True)
+        return fills_out[:limit]
+    except Exception:
+        return []
+
+
 def get_testnet_state(max_age_sec: float = 10.0) -> Optional[Dict[str, Any]]:
-    """Devuelve el estado real en vivo de la cuenta Hyperliquid Testnet."""
+    """Devuelve el estado real en vivo de la cuenta Hyperliquid Testnet y sus subcuentas."""
     now = time.time()
     if _STATE_CACHE["data"] is not None and (now - _STATE_CACHE["ts"]) < max_age_sec:
         return _STATE_CACHE["data"]
@@ -60,105 +221,87 @@ def get_testnet_state(max_age_sec: float = 10.0) -> Optional[Dict[str, Any]]:
         from hyperliquid.utils import constants
 
         info = Info(constants.TESTNET_API_URL, skip_ws=True, timeout=4.0)
-        us = info.user_state(addr)
+        us = info.user_state(addr) or {}
         ms = us.get("marginSummary") or {}
-        eq = float(ms.get("accountValue") or 0.0)
-        withdrawable = float(us.get("withdrawable") or eq)
+        master_eq = float(ms.get("accountValue") or 0.0)
+        master_withdrawable = float(us.get("withdrawable") or master_eq)
 
-        open_positions = []
-        total_unrealized = 0.0
-        for ap in us.get("assetPositions") or []:
-            pos = ap.get("position") or {}
-            szi = float(pos.get("szi") or 0.0)
-            if abs(szi) <= 0:
-                continue
-            unr = float(pos.get("unrealizedPnl") or 0.0)
-            total_unrealized += unr
-            coin = str(pos.get("coin") or "")
-            open_positions.append({
-                "symbol": f"{coin}-PERP",
+        master_positions, master_unr = _parse_positions(us, "MASTER", addr)
+        all_positions: List[Dict[str, Any]] = list(master_positions)
+        total_eq = master_eq
+        total_withdrawable = master_withdrawable
+        total_unrealized = master_unr
+
+        all_fills: List[Dict[str, Any]] = _parse_fills(info, addr, "MASTER", addr, limit=40)
+
+        subs_raw = info.query_sub_accounts(addr) or []
+        subaccounts_detail: Dict[str, Any] = {}
+        subs_by_addr = {str(s.get("subAccountUser") or "").lower(): s for s in subs_raw if isinstance(s, dict)}
+        subs_by_name = {str(s.get("name") or ""): s for s in subs_raw if isinstance(s, dict)}
+
+        for coin, cfg in _SUBACCOUNT_BY_COIN.items():
+            sub_name = str(cfg["name"])
+            sub_addr = str(cfg["address"])
+            s_obj = subs_by_addr.get(sub_addr.lower()) or subs_by_name.get(sub_name) or {}
+            s_addr_live = str(s_obj.get("subAccountUser") or sub_addr)
+            s_cs = s_obj.get("clearinghouseState") or {}
+            s_ms = s_cs.get("marginSummary") or {}
+            s_eq = float(s_ms.get("accountValue") or 0.0)
+            s_wd = float(s_cs.get("withdrawable") or s_eq)
+            s_pos, s_unr = _parse_positions(s_cs, sub_name, s_addr_live)
+            s_bal = round(s_eq - s_unr, 4)
+
+            total_eq += s_eq
+            total_withdrawable += s_wd
+            total_unrealized += s_unr
+            all_positions.extend(s_pos)
+            all_fills.extend(_parse_fills(info, s_addr_live, sub_name, s_addr_live, limit=40))
+
+            subaccounts_detail[sub_name] = {
+                "name": sub_name,
+                "address": s_addr_live,
                 "coin": coin,
-                "side": "BUY" if szi > 0 else "SELL",
-                "lots": abs(szi),
-                "entry_price": float(pos.get("entryPx") or 0.0),
-                "floating_pnl": round(unr, 4),
-                "margin_used": float(pos.get("marginUsed") or 0.0),
-                "venue": "HYPERLIQUID_TESTNET",
-                "branch": "CAPITAL_PROPIO",
-                "strategy": _TITULAR_BY_COIN.get(coin, "STRAT-20261024-028"),
-            })
+                "strategy_id": cfg["strategy_id"],
+                "allocated_usd": float(cfg["allocated_usd"]),
+                "equity": round(s_eq, 2),
+                "balance": round(s_bal, 2),
+                "withdrawable": round(s_wd, 2),
+                "unrealized_pnl": round(s_unr, 2),
+                "open_positions": s_pos,
+            }
 
-        recent_fills = []
-        try:
-            import datetime as _dt
-            fills_raw = info.user_fills(addr) or []
-            grouped: Dict[Any, Dict[str, Any]] = {}
-            for fl in fills_raw[:150]:
-                oid = fl.get("oid")
-                coin = str(fl.get("coin") or "")
-                sz = float(fl.get("sz") or 0.0)
-                px = float(fl.get("px") or 0.0)
-                cpnl = float(fl.get("closedPnl") or 0.0)
-                fee = float(fl.get("fee") or 0.0)
-                t_ms = int(fl.get("time") or 0)
-                gkey = (oid, coin, fl.get("dir"))
-                if gkey not in grouped:
-                    grouped[gkey] = {
-                        "strategy_id": _TITULAR_BY_COIN.get(coin, "STRAT-20261024-028"),
-                        "symbol": f"{coin}-PERP",
-                        "direction": "BUY" if fl.get("side") == "B" else "SELL",
-                        "dir_label": str(fl.get("dir") or ""),
-                        "lots": 0.0,
-                        "_px_sz": 0.0,
-                        "closed_pnl": 0.0,
-                        "fee_usd": 0.0,
-                        "t_ms": t_ms,
-                        "oid": oid,
-                        "venue": "HYPERLIQUID_TESTNET",
-                    }
-                g = grouped[gkey]
-                g["lots"] += sz
-                g["_px_sz"] += px * sz
-                g["closed_pnl"] += cpnl
-                g["fee_usd"] += fee
-                if t_ms > g["t_ms"]:
-                    g["t_ms"] = t_ms
-            for g in grouped.values():
-                tot_sz = g["lots"]
-                avg_px = (g["_px_sz"] / tot_sz) if tot_sz > 0 else 0.0
-                ts_iso = _dt.datetime.fromtimestamp(g["t_ms"] / 1000.0, tz=_dt.timezone.utc).isoformat() if g["t_ms"] else ""
-                cpnl = round(g["closed_pnl"], 4)
-                fee = round(g["fee_usd"], 4)
-                recent_fills.append({
-                    "strategy_id": g["strategy_id"],
-                    "symbol": g["symbol"],
-                    "direction": g["direction"],
-                    "dir_label": g["dir_label"],
-                    "lots": round(tot_sz, 6),
-                    "price": round(avg_px, 6),
-                    "closed_pnl": cpnl,
-                    "fee_usd": fee,
-                    "net_pnl_usd": round(cpnl - fee, 4),
-                    "timestamp": ts_iso,
-                    "oid": g["oid"],
-                    "venue": g["venue"],
-                })
-            recent_fills.sort(key=lambda x: x["timestamp"], reverse=True)
-            recent_fills = recent_fills[:80]
-        except Exception:
-            recent_fills = []
+        all_fills.sort(key=lambda x: x["timestamp"], reverse=True)
+        all_fills = all_fills[:80]
 
-        bal = round(eq - total_unrealized, 4)
+        if subs_raw and os.path.exists(os.path.dirname(_SUBACCOUNTS_STATE_PATH)):
+            try:
+                now_iso = _dt.datetime.now(_dt.timezone.utc).isoformat()
+                sub_state_payload = {
+                    "unlocked": True,
+                    "unlocked_at": now_iso,
+                    "last_check_utc": now_iso,
+                    "last_check_epoch": now,
+                    "subaccounts": subs_raw,
+                }
+                with open(_SUBACCOUNTS_STATE_PATH, "w", encoding="utf-8") as f:
+                    json.dump(sub_state_payload, f, indent=2)
+            except Exception:
+                pass
+
+        total_bal = round(total_eq - total_unrealized, 4)
         res = {
             "connected": True,
             "address": addr,
-            "balance": round(bal, 2),
-            "equity": round(eq, 2),
-            "withdrawable": round(withdrawable, 2),
+            "balance": round(total_bal, 2),
+            "equity": round(total_eq, 2),
+            "withdrawable": round(total_withdrawable, 2),
             "unrealized_pnl": round(total_unrealized, 2),
-            "open_positions": open_positions,
-            "open_positions_count": len(open_positions),
-            "recent_fills": recent_fills,
+            "master_equity": round(master_eq, 2),
+            "master_balance": round(master_eq - master_unr, 2),
+            "open_positions": all_positions,
+            "open_positions_count": len(all_positions),
+            "recent_fills": all_fills,
+            "subaccounts": subaccounts_detail,
             "exchange": "hyperliquid_testnet",
         }
         _STATE_CACHE["ts"] = now
@@ -185,32 +328,39 @@ def open_testnet_market(
     sl_dist: float,
     tp_dist: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Ejecuta una orden de mercado real en Hyperliquid Testnet y coloca SL/TP nativos reduce_only."""
+    """Ejecuta una orden de mercado real en la subcuenta asignada en Hyperliquid Testnet con SL/TP nativos."""
     try:
-        info, exchange, addr = _get_clients()
-        if not info or not exchange:
+        info, _, addr = _get_clients()
+        if not info or not addr:
             return {"ok": False, "error": "Credenciales HL Testnet no configuradas"}
 
+        vault_addr, sub_alloc_eq, routing_mode, sub_name = resolve_execution_target(info, addr, coin)
+        _, exchange, _ = _get_clients(vault_address=vault_addr)
+        if not exchange:
+            return {"ok": False, "error": "No se pudo inicializar Exchange para subcuenta"}
+
+        target_addr = vault_addr or addr
         mids = info.all_mids()
         mid_px = float(mids.get(coin) or 0.0)
         if mid_px <= 0:
             return {"ok": False, "error": f"Sin precio mid para {coin}"}
 
-        us = info.user_state(addr)
+        us = info.user_state(target_addr)
         eq = float((us.get("marginSummary") or {}).get("accountValue") or 0.0)
         if eq <= 10.0:
-            return {"ok": False, "error": f"Equity Testnet insuficiente: {eq}"}
+            return {"ok": False, "error": f"Equity Testnet insuficiente en {sub_name}: {eq}"}
 
+        effective_eq = eq if vault_addr else min(eq, sub_alloc_eq)
         sz_dec = _SZ_DECIMALS_DEFAULT.get(coin, 2)
-        max_lev = 5.0
+        max_lev = 3.0
         for a in (info.meta() or {}).get("universe", []):
             if a.get("name") == coin:
                 sz_dec = int(a.get("szDecimals", sz_dec))
-                max_lev = min(float(a.get("maxLeverage", 10)) * 0.4, 5.0)
+                max_lev = min(float(a.get("maxLeverage", 10)) * 0.4, 3.0)
                 break
 
         raw_sz = risk_usd / max(sl_dist, 1e-6)
-        max_sz = (eq * max_lev) / mid_px
+        max_sz = (effective_eq * max_lev) / mid_px
         sz = round(min(raw_sz, max_sz), sz_dec)
         min_sz = 10 ** (-sz_dec)
         if sz < min_sz:
@@ -226,8 +376,9 @@ def open_testnet_market(
         filled_sz = float(filled.get("totalSz") or sz)
         sl_oid = None
         tp_oid = None
+        sl_px = None
+        tp_px = None
 
-        # Colocar SL y TP nativos reduce_only en Hyperliquid Testnet
         if sl_dist > 0:
             sl_raw = (avg_px - sl_dist) if is_buy else (avg_px + sl_dist)
             sl_px = _round_hl_px(sl_raw, sz_dec)
@@ -262,6 +413,7 @@ def open_testnet_market(
                 if tp_st and isinstance(tp_st[0], dict):
                     tp_oid = (tp_st[0].get("resting") or tp_st[0].get("filled") or {}).get("oid")
 
+        _STATE_CACHE["ts"] = 0.0
         return {
             "ok": True,
             "oid": filled.get("oid"),
@@ -269,6 +421,12 @@ def open_testnet_market(
             "total_sz": filled_sz,
             "sl_oid": sl_oid,
             "tp_oid": tp_oid,
+            "sl_px": sl_px,
+            "tp_px": tp_px,
+            "subaccount": sub_name,
+            "subaccount_address": target_addr,
+            "subaccount_equity": round(eq, 2),
+            "routing_mode": routing_mode,
             "raw": resp,
         }
     except Exception as e:
@@ -276,25 +434,49 @@ def open_testnet_market(
 
 
 def close_testnet_market(coin: str, sz: Optional[float] = None) -> Dict[str, Any]:
-    """Cancela órdenes trigger SL/TP pendientes y cierra la posición abierta en Hyperliquid Testnet."""
+    """Cancela órdenes trigger SL/TP pendientes y cierra la posición abierta en la subcuenta de Hyperliquid Testnet."""
     try:
-        info, exchange, addr = _get_clients()
-        if not info or not exchange:
+        info, _, addr = _get_clients()
+        if not info or not addr:
             return {"ok": False, "error": "Credenciales HL Testnet no configuradas"}
 
-        # Cancelar órdenes SL/TP abiertas para ese coin antes/al cerrar
+        vault_addr, _, routing_mode, sub_name = resolve_execution_target(info, addr, coin)
+        _, exchange, _ = _get_clients(vault_address=vault_addr)
+        if not exchange:
+            return {"ok": False, "error": "No se pudo inicializar Exchange para subcuenta"}
+
+        target_addr = vault_addr or addr
         cancelled = []
         try:
-            for oo in info.open_orders(addr) or []:
+            for oo in info.open_orders(target_addr) or []:
                 if oo.get("coin") == coin and oo.get("oid") is not None:
                     exchange.cancel(coin, int(oo["oid"]))
                     cancelled.append(oo["oid"])
         except Exception:
             pass
 
+        us = info.user_state(target_addr) or {}
+        has_pos = False
+        for ap in us.get("assetPositions") or []:
+            pos = ap.get("position") or {}
+            if pos.get("coin") == coin and abs(float(pos.get("szi") or 0.0)) > 0:
+                has_pos = True
+                break
+        if not has_pos:
+            _STATE_CACHE["ts"] = 0.0
+            return {
+                "ok": True,
+                "already_flat": True,
+                "cancelled_triggers": cancelled,
+                "subaccount": sub_name,
+                "subaccount_address": target_addr,
+                "routing_mode": routing_mode,
+            }
+
         resp = exchange.market_close(coin, sz=sz, slippage=0.02)
         statuses = (((resp or {}).get("response") or {}).get("data") or {}).get("statuses") or []
         filled = statuses[0].get("filled") if statuses and isinstance(statuses[0], dict) else None
+        _STATE_CACHE["ts"] = 0.0
         if filled:
             return {
                 "ok": True,
@@ -302,6 +484,9 @@ def close_testnet_market(coin: str, sz: Optional[float] = None) -> Dict[str, Any
                 "avg_px": float(filled.get("avgPx") or 0.0),
                 "closed_sz": float(filled.get("totalSz") or 0.0),
                 "cancelled_triggers": cancelled,
+                "subaccount": sub_name,
+                "subaccount_address": target_addr,
+                "routing_mode": routing_mode,
                 "raw": resp,
             }
         return {"ok": False, "cancelled_triggers": cancelled, "error": str(resp), "raw": resp}
@@ -311,14 +496,10 @@ def close_testnet_market(coin: str, sz: Optional[float] = None) -> Dict[str, Any
 
 def ensure_testnet_subaccounts(
     names: tuple[str, ...] = ("ALGROK_BTC", "ALGROK_ETH", "ALGROK_SOL"),
-    state_path: str = "/root/AlgrokQuant/data/paper_trades/hl_subaccounts.json",
+    state_path: str = _SUBACCOUNTS_STATE_PATH,
     min_interval_sec: float = 1800.0,
 ) -> Dict[str, Any]:
     """Comprueba si ya se alcanzo el volumen de $100k en Testnet y crea las subcuentas automaticamente."""
-    import datetime
-    import json
-    import re
-
     existing: Dict[str, Any] = {}
     if os.path.exists(state_path):
         try:
@@ -332,7 +513,7 @@ def ensure_testnet_subaccounts(
         except Exception:
             existing = {}
 
-    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    now_iso = _dt.datetime.now(_dt.timezone.utc).isoformat()
     try:
         info, exchange, addr = _get_clients()
         if not info or not exchange:

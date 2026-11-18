@@ -1,11 +1,23 @@
+import datetime
+import json
 import os
 import re
-import json
 import sqlite3
-import datetime
+import time
+from typing import Any, Dict, Optional, Tuple
+
 import numpy as np
 import pandas as pd
+import requests
 import yfinance as yf
+
+try:
+    from numba import njit
+except ImportError:
+    def njit(*args, **kwargs):
+        def decorator(func):
+            return func
+        return decorator
 
 ASSET_TO_YF = {
     "SPX": "^GSPC",
@@ -58,89 +70,234 @@ def _parse_md_sl_tp(strategy_id: str, lib_dir: str = "/root/AlgrokQuant/library/
     return None, None
 
 
+def _parse_params_json(params_raw: str) -> Dict[str, Any]:
+    if not params_raw:
+        return {}
+    if isinstance(params_raw, dict):
+        return dict(params_raw)
+    try:
+        parsed = json.loads(params_raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
 def load_all_audited_strategies(
     vault_db: str = "/root/AlgrokQuant/data/strategy_vault.db",
     state_json: str = "/root/AlgrokQuant/data/paper_trades/prop_firm_forward_test_state.json",
     lib_dir: str = "/root/AlgrokQuant/library/strategies",
 ):
-    """Loads all unique audited strategies from strategy_vault.db and state_json."""
-    strategies = {}
+    """Loads audited strategies exclusively from strategy_vault.db (ACTIVE_STARTER & BENCH_RESERVE)."""
+    strategies: Dict[str, Dict[str, Any]] = {}
 
     if os.path.exists(vault_db):
         conn = sqlite3.connect(vault_db)
         rows = conn.execute(
-            "SELECT strategy_id, asset, timeframe, desk_mode, family, symbolic_trigger, params, status "
-            "FROM strategies"
+            "SELECT strategy_id, asset, timeframe, desk_mode, family, macro_anchor, "
+            "regime_gate, symbolic_trigger, params, status "
+            "FROM strategies WHERE status IN ('ACTIVE_STARTER', 'BENCH_RESERVE')"
         ).fetchall()
         conn.close()
         for r in rows:
-            sid, asset, tf, desk, fam, trig, params_str, status = r
+            sid, asset, tf, desk, fam, macro, reg_gate, trig, params_str, status = r
+            params_dict = _parse_params_json(params_str)
             sl_md, tp_md = _parse_md_sl_tp(sid, lib_dir)
+            sl_val = params_dict.get("sl_atr_mult") if params_dict.get("sl_atr_mult") is not None else sl_md
+            tp_val = params_dict.get("tp_atr_mult") if params_dict.get("tp_atr_mult") is not None else tp_md
             strategies[sid] = {
                 "strategy_id": sid,
                 "asset": str(asset).upper(),
                 "timeframe": str(tf or "1h"),
                 "desk_mode": str(desk or "CAPITAL_PROPIO"),
-                "family": fam or "",
+                "family": fam or macro or "",
+                "macro_anchor": macro or fam or "",
+                "regime_gate": reg_gate or "ANY",
                 "symbolic_trigger": trig or "",
                 "params_raw": params_str or "",
-                "sl_mult": sl_md,
-                "tp_mult": tp_md,
-                "status": status or "ACTIVE",
+                "params": params_dict,
+                "sl_mult": float(sl_val) if sl_val is not None else None,
+                "tp_mult": float(tp_val) if tp_val is not None else None,
+                "status": status or "BENCH_RESERVE",
             }
-
-    if os.path.exists(state_json):
-        try:
-            with open(state_json, "r", encoding="utf-8") as f:
-                st = json.load(f)
-            for branch in ["capital_propio", "prop_firm"]:
-                for s in st.get(branch, {}).get("active_strategies", []):
-                    sid = s.get("strategy_id")
-                    if sid and sid not in strategies:
-                        sl_md, tp_md = _parse_md_sl_tp(sid, lib_dir)
-                        strategies[sid] = {
-                            "strategy_id": sid,
-                            "asset": str(s.get("asset", s.get("symbol", "SPX"))).upper(),
-                            "timeframe": str(s.get("timeframe", "1h")),
-                            "desk_mode": "CAPITAL_PROPIO" if branch == "capital_propio" else "PROP_FIRM",
-                            "family": s.get("family", ""),
-                            "symbolic_trigger": s.get("symbolic_trigger", ""),
-                            "params_raw": str(s.get("params", "")),
-                            "sl_mult": sl_md,
-                            "tp_mult": tp_md,
-                            "status": s.get("status") or "ACTIVE",
-                        }
-        except Exception:
-            pass
 
     return list(strategies.values())
 
 
+ALL_SUPPORTED_TIMEFRAMES = ("1m", "2m", "3m", "5m", "15m", "30m", "1h", "2h", "3h", "4h", "12h", "1d")
+
+
+def parse_timeframe_interval(timeframe_str: str) -> str:
+    """Extrae cualquiera de las 12 temporalidades oficiales (1m..1d) respetando el orden."""
+    tf_lower = str(timeframe_str or "1h").lower().strip()
+    for token in ("30m", "15m", "12h", "1m", "2m", "3m", "5m", "4h", "3h", "2h", "1h"):
+        if token in tf_lower:
+            return token
+    if "1d" in tf_lower or "d1" in tf_lower:
+        return "1d"
+    return "1h"
+
+
 class MarketDataCache:
-    """Fetches and caches yfinance OHLCV bars per daemon cycle."""
+    """Fetches and caches Hyperliquid L1 / Binance (solo Crypto) y yfinance (solo TradFi)."""
 
-    def __init__(self):
-        self._cache = {}
+    _HL_LOOKBACK_HOURS = {
+        "1m": 12,
+        "2m": 24,
+        "3m": 36,
+        "5m": 48,
+        "15m": 96,
+        "30m": 192,
+        "1h": 360,
+        "2h": 720,
+        "3h": 1080,
+        "4h": 1200,
+        "12h": 3600,
+        "1d": 4320,
+    }
 
-    def get_candles(self, asset: str, timeframe_str: str) -> pd.DataFrame:
-        yf_sym = ASSET_TO_YF.get(asset.upper())
+    def __init__(self, ttl_sec: float = 0.0):
+        self._cache: Dict[Any, Tuple[float, pd.DataFrame]] = {}
+        self.ttl_sec = float(ttl_sec)
+
+    def _get_cached(self, key: Any, override_ttl: Optional[float] = None) -> Optional[pd.DataFrame]:
+        if key not in self._cache:
+            return None
+        ts, df = self._cache[key]
+        ttl = self.ttl_sec if override_ttl is None else override_ttl
+        if ttl <= 0.0 or (time.time() - ts) < ttl:
+            return df
+        return None
+
+    def _set_cached(self, key: Any, df: pd.DataFrame) -> None:
+        self._cache[key] = (time.time(), df)
+
+    def _fetch_hl_candles(self, coin: str, interval: str, use_testnet_feed: bool) -> pd.DataFrame:
+        url = "https://api.hyperliquid-testnet.xyz/info" if use_testnet_feed else "https://api.hyperliquid.xyz/info"
+        fetch_interval = "1m" if interval == "2m" else ("1h" if interval == "3h" else interval)
+        lookback_hours = self._HL_LOOKBACK_HOURS.get(interval, 360)
+        end_ms = int(time.time() * 1000)
+        start_ms = end_ms - lookback_hours * 3600 * 1000
+        try:
+            resp = requests.post(
+                url,
+                json={
+                    "type": "candleSnapshot",
+                    "req": {
+                        "coin": coin,
+                        "interval": fetch_interval,
+                        "startTime": start_ms,
+                        "endTime": end_ms,
+                    },
+                },
+                timeout=8,
+            )
+            if resp.status_code != 200:
+                return pd.DataFrame()
+            bars = resp.json() or []
+            if not isinstance(bars, list) or len(bars) < 60:
+                return pd.DataFrame()
+            rows = [
+                {
+                    "t": int(b["t"]),
+                    "Open": float(b["o"]),
+                    "High": float(b["h"]),
+                    "Low": float(b["l"]),
+                    "Close": float(b["c"]),
+                    "Volume": float(b["v"]),
+                }
+                for b in bars
+            ]
+            df = pd.DataFrame(rows)
+            df.index = pd.to_datetime(df.pop("t"), unit="ms", utc=True)
+            df = df.sort_index().dropna(subset=["Open", "High", "Low", "Close"])
+            if interval == "2m":
+                df = df.resample("2min").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+            elif interval == "3h":
+                df = df.resample("3h").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+            return df
+        except Exception:
+            return pd.DataFrame()
+
+    def _fetch_binance_candles(self, coin: str, interval: str) -> pd.DataFrame:
+        """Segunda opción para Cripto únicamente (pares USDT en Binance); prohibido Yahoo/MT5 para Cripto."""
+        fetch_interval = "1m" if interval == "2m" else ("1h" if interval == "3h" else interval)
+        try:
+            resp = requests.get(
+                "https://api.binance.com/api/v3/klines",
+                params={"symbol": f"{coin.upper()}USDT", "interval": fetch_interval, "limit": 500},
+                timeout=8,
+            )
+            if resp.status_code != 200:
+                return pd.DataFrame()
+            bars = resp.json() or []
+            if not isinstance(bars, list) or len(bars) < 60:
+                return pd.DataFrame()
+            df = pd.DataFrame(
+                [
+                    {
+                        "t": int(b[0]),
+                        "Open": float(b[1]),
+                        "High": float(b[2]),
+                        "Low": float(b[3]),
+                        "Close": float(b[4]),
+                        "Volume": float(b[5]),
+                    }
+                    for b in bars
+                ]
+            )
+            df.index = pd.to_datetime(df.pop("t"), unit="ms", utc=True)
+            df = df.sort_index().dropna(subset=["Open", "High", "Low", "Close"])
+            if interval == "2m":
+                df = df.resample("2min").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+            elif interval == "3h":
+                df = df.resample("3h").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+            return df
+        except Exception:
+            return pd.DataFrame()
+
+    def get_candles(
+        self,
+        asset: str,
+        timeframe_str: str,
+        use_testnet_feed: bool = False,
+        ttl_override: Optional[float] = None,
+    ) -> pd.DataFrame:
+        asset_up = asset.upper()
+        interval = parse_timeframe_interval(timeframe_str)
+
+        if asset_up in CRYPTO_ASSETS:
+            hl_key = ("HL", asset_up, interval, bool(use_testnet_feed))
+            cached = self._get_cached(hl_key, ttl_override)
+            if cached is not None:
+                return cached
+            df_hl = self._fetch_hl_candles(asset_up, interval, bool(use_testnet_feed))
+            if len(df_hl) >= 60:
+                self._set_cached(hl_key, df_hl)
+                return df_hl
+            df_bn = self._fetch_binance_candles(asset_up, interval)
+            if len(df_bn) >= 60:
+                self._set_cached(hl_key, df_bn)
+                return df_bn
+            return pd.DataFrame()  # Prohibido Yahoo Finance o MT5 para Cripto
+
+        yf_sym = ASSET_TO_YF.get(asset_up)
         if not yf_sym:
             return pd.DataFrame()
 
-        tf_lower = timeframe_str.lower()
-        if "5m" in tf_lower:
-            interval, period = "5m", "15d"
-        elif "15m" in tf_lower:
-            interval, period = "15m", "30d"
+        if interval == "15m":
+            yf_interval, period = "15m", "30d"
+        elif interval == "5m":
+            yf_interval, period = "5m", "15d"
         else:
-            interval, period = "1h", "90d"
+            yf_interval, period = "1h", "90d"
 
-        key = (yf_sym, interval)
-        if key in self._cache:
-            return self._cache[key]
+        key = (yf_sym, yf_interval)
+        cached = self._get_cached(key, ttl_override)
+        if cached is not None:
+            return cached
 
         try:
-            df = yf.download(yf_sym, period=period, interval=interval, progress=False, auto_adjust=True)
+            df = yf.download(yf_sym, period=period, interval=yf_interval, progress=False, auto_adjust=True)
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = [c[0] for c in df.columns]
             df = df.dropna(subset=["Open", "High", "Low", "Close"]).copy()
@@ -148,10 +305,10 @@ class MarketDataCache:
                 df.index = df.index.tz_localize("UTC")
             else:
                 df.index = df.index.tz_convert("UTC")
-            self._cache[key] = df
+            self._set_cached(key, df)
             return df
         except Exception:
-            self._cache[key] = pd.DataFrame()
+            self._set_cached(key, pd.DataFrame())
             return pd.DataFrame()
 
 
@@ -179,207 +336,644 @@ def _adx(df: pd.DataFrame, n: int = 14) -> pd.Series:
     atr = tr.rolling(n).mean().replace(0, np.nan)
     pdi = 100.0 * pd.Series(plus_dm, index=df.index).rolling(n).mean() / atr
     mdi = 100.0 * pd.Series(minus_dm, index=df.index).rolling(n).mean() / atr
-    dx = (100.0 * (pdi - mdi).abs() / (pdi + mdi).replace(0, np.nan))
+    dx = 100.0 * (pdi - mdi).abs() / (pdi + mdi).replace(0, np.nan)
     return dx.rolling(n).mean()
 
 
-def evaluate_strategy_signal(strat: dict, df: pd.DataFrame) -> dict:
+@njit(fastmath=True)
+def _shannon_entropy_nb(arr: np.ndarray, window: int = 48, bins: int = 10) -> np.ndarray:
+    n = len(arr)
+    out = np.full(n, np.nan, dtype=np.float64)
+    max_ent = np.log2(float(bins))
+    hist = np.zeros(bins, dtype=np.int32)
+    for i in range(window, n):
+        mn = 1e30
+        mx = -1e30
+        cnt = 0
+        for j in range(i - window + 1, i + 1):
+            v = arr[j]
+            if not np.isnan(v):
+                cnt += 1
+                if v < mn:
+                    mn = v
+                if v > mx:
+                    mx = v
+        if cnt < 10:
+            continue
+        rng = mx - mn
+        if rng < 1e-12:
+            out[i] = 0.0
+            continue
+        for b in range(bins):
+            hist[b] = 0
+        scale = float(bins) / rng
+        for j in range(i - window + 1, i + 1):
+            v = arr[j]
+            if not np.isnan(v):
+                idx = int((v - mn) * scale)
+                if idx >= bins:
+                    idx = bins - 1
+                elif idx < 0:
+                    idx = 0
+                hist[idx] += 1
+        ent = 0.0
+        for b in range(bins):
+            if hist[b] > 0:
+                p = float(hist[b]) / float(cnt)
+                ent -= p * np.log2(p)
+        out[i] = ent / max_ent
+    return out
+
+
+def _shannon_entropy(close: pd.Series, window: int = 48, bins: int = 10) -> pd.Series:
+    log_rets = np.log(close / close.shift(1)).values.astype(np.float64)
+    return pd.Series(_shannon_entropy_nb(log_rets, window=window, bins=bins), index=close.index)
+
+
+@njit(fastmath=True)
+def _supertrend_nb(h: np.ndarray, l: np.ndarray, c: np.ndarray, atr: np.ndarray, multiplier: float) -> Tuple[np.ndarray, np.ndarray]:
+    n = len(c)
+    st = np.empty(n, dtype=np.float64)
+    direction = np.ones(n, dtype=np.int32)
+    final_up = np.empty(n, dtype=np.float64)
+    final_dn = np.empty(n, dtype=np.float64)
+    hl2_0 = 0.5 * (h[0] + l[0])
+    final_up[0] = hl2_0 + multiplier * atr[0]
+    final_dn[0] = hl2_0 - multiplier * atr[0]
+    st[0] = final_dn[0]
+    for i in range(1, n):
+        hl2 = 0.5 * (h[i] + l[i])
+        basic_up = hl2 + multiplier * atr[i]
+        basic_dn = hl2 - multiplier * atr[i]
+        final_up[i] = basic_up if (basic_up < final_up[i - 1] or c[i - 1] > final_up[i - 1]) else final_up[i - 1]
+        final_dn[i] = basic_dn if (basic_dn > final_dn[i - 1] or c[i - 1] < final_dn[i - 1]) else final_dn[i - 1]
+        prev_dir = direction[i - 1]
+        if prev_dir == -1 and c[i] > final_up[i - 1]:
+            direction[i] = 1
+        elif prev_dir == 1 and c[i] < final_dn[i - 1]:
+            direction[i] = -1
+        else:
+            direction[i] = prev_dir
+        st[i] = final_dn[i] if direction[i] == 1 else final_up[i]
+    return st, direction
+
+
+def _supertrend(df: pd.DataFrame, period: int = 10, multiplier: float = 3.0) -> Tuple[pd.Series, pd.Series]:
+    h = np.ascontiguousarray(df["High"].values, dtype=np.float64)
+    l = np.ascontiguousarray(df["Low"].values, dtype=np.float64)
+    c = np.ascontiguousarray(df["Close"].values, dtype=np.float64)
+    atr = np.ascontiguousarray(_atr(df, period).bfill().values, dtype=np.float64)
+    st, direction = _supertrend_nb(h, l, c, atr, float(multiplier))
+    return pd.Series(st, index=df.index), pd.Series(direction, index=df.index)
+
+
+def compute_causal_signals(
+    df: pd.DataFrame,
+    family: str,
+    params: Optional[Dict[str, Any]] = None,
+    sid: str = "",
+    trig: str = "",
+    allow_short: bool = True,
+    precomp: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """
-    Evaluates a single strategy on its OHLCV DataFrame (zero look-ahead: uses last closed bar -1).
-    Returns dict: {signal: 'BUY'|'SELL'|'EXIT'|'HOLD', price, atr, sl_dist, tp_dist, reason}
+    Motor unificado 100% causal (cero look-ahead) compartido entre backtest y ejecución en vivo.
+    Calcula las máscaras booleanas (buy, sell, exit_long, exit_short) y los multiplicadores SL/TP.
     """
-    if df.empty or len(df) < 60:
-        return {"signal": "HOLD", "reason": "Insufficient data"}
+    p = params or {}
+    pc = precomp if precomp is not None else {}
+    close = df["Close"]
+    high = df["High"]
+    low = df["Low"]
+    if "_vol" not in pc:
+        pc["_vol"] = df["Volume"].replace(0, 1.0) if "Volume" in df.columns else pd.Series(1.0, index=df.index)
+    vol = pc["_vol"]
 
-    tf_lower = strat["timeframe"].lower()
-    # Resample 1h -> 2h or 4h if needed
-    work_df = df
-    if "4h" in tf_lower and len(df) > 100:
-        work_df = df.resample("4h").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
-    elif "2h" in tf_lower and len(df) > 100:
-        work_df = df.resample("2h").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+    def get_atr(period: int = 14) -> pd.Series:
+        k = ("atr", int(period))
+        if k not in pc:
+            pc[k] = _atr(df, int(period))
+        return pc[k]
 
-    if len(work_df) < 50:
-        return {"signal": "HOLD", "reason": "Insufficient resampled bars"}
+    atr_n = int(p.get("atr_period") or 14)
+    atr_s = get_atr(atr_n)
 
-    close = work_df["Close"]
-    high = work_df["High"]
-    low = work_df["Low"]
-    atr_s = _atr(work_df, 14)
+    def get_ema(span: int) -> pd.Series:
+        k = ("ema", int(span))
+        if k not in pc:
+            pc[k] = close.ewm(span=int(span), adjust=False).mean()
+        return pc[k]
 
-    last_price = float(close.iloc[-1])
-    last_atr = float(atr_s.iloc[-1]) if not np.isnan(atr_s.iloc[-1]) else last_price * 0.005
-    last_atr = max(last_atr, last_price * 0.001)
+    def get_sma(n: int) -> pd.Series:
+        k = ("sma", int(n))
+        if k not in pc:
+            pc[k] = close.rolling(int(n)).mean()
+        return pc[k]
 
-    sid = strat["strategy_id"]
-    fam = strat.get("family", "")
-    trig = strat.get("symbolic_trigger", "")
+    def get_std(n: int) -> pd.Series:
+        k = ("std", int(n))
+        if k not in pc:
+            pc[k] = close.rolling(int(n)).std()
+        return pc[k]
 
-    # Default SL / TP in ATR multiples
-    sl_mult = strat.get("sl_mult") or 2.0
-    tp_mult = strat.get("tp_mult") or 3.0
-    # Cap overly wide SL/TP from percentage-encoded MDs
+    adx_n = int(p.get("adx_period") or 14)
+    rsi_n = int(p.get("rsi_period") or 14)
+
+    def get_adx14() -> pd.Series:
+        k = ("adx", adx_n)
+        if k not in pc:
+            pc[k] = _adx(df, adx_n).fillna(0.0)
+        return pc[k]
+
+    def get_rsi14() -> pd.Series:
+        k = ("rsi", rsi_n)
+        if k not in pc:
+            pc[k] = _rsi(close, rsi_n).fillna(50.0)
+        return pc[k]
+
+    def get_vol_sma20() -> pd.Series:
+        if "_vol_sma20" not in pc:
+            pc["_vol_sma20"] = vol.rolling(20).mean()
+        return pc["_vol_sma20"]
+
+    def get_entropy48() -> pd.Series:
+        if "_ent48" not in pc:
+            pc["_ent48"] = _shannon_entropy(close, 48, 10).fillna(1.0)
+        return pc["_ent48"]
+
+    sl_mult = float(p.get("sl_atr_mult") or 2.0)
+    tp_mult = float(p.get("tp_atr_mult") or 3.0)
     if sl_mult > 6.0:
         sl_mult = 2.0
     if tp_mult > 12.0:
         tp_mult = 3.5
 
-    signal = "HOLD"
-    reason = "No trigger"
+    fam_u = str(family or "").upper()
+    long_only = bool(p.get("long_only", False)) or (not allow_short)
 
-    # 1. Hybrid EMA(fast/slow) · BB stdσ
-    m_hybrid = re.search(r"EMA\((\d+)/(\d+)\).*BB\s*([\d.]+)", trig)
-    if m_hybrid:
-        fast_n = int(m_hybrid.group(1))
-        slow_n = int(m_hybrid.group(2))
-        bb_std = float(m_hybrid.group(3))
+    false_s = pd.Series(False, index=df.index)
+    buy_s = false_s.copy()
+    sell_s = false_s.copy()
+    exit_l_s = false_s.copy()
+    exit_s_s = false_s.copy()
+    reason_buy = fam_u or "SIGNAL"
+    reason_sell = fam_u or "SIGNAL"
+    reason_exit = "Signal Exit"
+    mapped = True
 
-        ema_f = close.ewm(span=fast_n, adjust=False).mean()
-        ema_s = close.ewm(span=slow_n, adjust=False).mean()
-        sma20 = close.rolling(20).mean()
-        std20 = close.rolling(20).std()
+    # 1. TREND_MOMENTUM_HYBRID
+    if "TREND_MOMENTUM_HYBRID" in fam_u:
+        fast_n = int(p.get("fast_period") or 20)
+        slow_n = int(p.get("slow_period") or 50)
+        adx_min = float(p.get("adx_min") or 22.0)
+        rsi_low = float(p.get("rsi_low") or 45.0)
+        rsi_high = float(p.get("rsi_high") or 68.0)
+
+        ema_f = get_ema(fast_n)
+        ema_s = get_ema(slow_n)
+        adx14 = get_adx14()
+        rsi14 = get_rsi14()
+
+        buy_s = (
+            (ema_f > ema_s)
+            & (adx14 >= adx_min)
+            & (close.shift(1) <= ema_f.shift(1))
+            & (close > ema_f)
+            & (rsi14 >= rsi_low)
+            & (rsi14 <= rsi_high)
+        )
+        if not long_only:
+            sell_s = (
+                (ema_f < ema_s)
+                & (adx14 >= adx_min)
+                & (close.shift(1) >= ema_f.shift(1))
+                & (close < ema_f)
+                & (rsi14 >= (100.0 - rsi_high))
+                & (rsi14 <= (100.0 - rsi_low))
+            )
+        exit_l_s = close < ema_s
+        exit_s_s = close > ema_s
+        reason_buy = f"TrendMomentumHybrid: EMA({fast_n}>{slow_n}) & ADX>={adx_min} & RSI[{rsi_low}-{rsi_high}]"
+        reason_sell = f"TrendMomentumHybrid: EMA({fast_n}<{slow_n}) & ADX>={adx_min}"
+        reason_exit = f"Lost EMA({slow_n})"
+
+    # 2. DONCHIAN_ADX_BREAKOUT / VOLATILITY_BREAKOUT_LONG
+    elif "DONCHIAN" in fam_u or "VOLATILITY_BREAKOUT" in fam_u or sid == "RES-CRYPTO-ETH-001":
+        dc_n = int(p.get("donchian_period") or p.get("fast_period") or 20)
+        dc_exit_n = int(p.get("donchian_exit_period") or max(10, dc_n // 2))
+        ema_n = int(p.get("ema_trend") or p.get("slow_period") or 50)
+        adx_min = float(p.get("adx_min") or 20.0)
+        vol_mult = float(p.get("vol_mult") if p.get("vol_mult") is not None else 1.15)
+        entropy_max = float(p.get("entropy_max") if p.get("entropy_max") is not None else 1.0)
+
+        if ("dc_h", dc_n) not in pc:
+            pc[("dc_h", dc_n)] = high.rolling(dc_n).max().shift(1)
+            pc[("dc_l", dc_n)] = low.rolling(dc_n).min().shift(1)
+        if ("dc_ex_l", dc_exit_n) not in pc:
+            pc[("dc_ex_l", dc_exit_n)] = low.rolling(dc_exit_n).min().shift(1)
+            pc[("dc_ex_s", dc_exit_n)] = high.rolling(dc_exit_n).max().shift(1)
+        dc_high = pc[("dc_h", dc_n)]
+        dc_low = pc[("dc_l", dc_n)]
+        dc_exit_l = pc[("dc_ex_l", dc_exit_n)]
+        dc_exit_s = pc[("dc_ex_s", dc_exit_n)]
+        ema_t = get_ema(ema_n)
+        adx14 = get_adx14()
+        vol_sma20 = get_vol_sma20()
+        has_real_vol = bool(vol.std() > 1e-6 and not (vol <= 1.0).all())
+        vol_ok = (vol > vol_mult * vol_sma20) if (vol_mult > 0 and has_real_vol) else pd.Series(True, index=df.index)
+        if entropy_max < 0.99:
+            h_norm = get_entropy48()
+            ent_ok = h_norm <= entropy_max
+        else:
+            ent_ok = pd.Series(True, index=df.index)
+
+        buy_s = (close > dc_high) & (close > ema_t) & (adx14 >= adx_min) & vol_ok & ent_ok
+        if not long_only and "VOLATILITY_BREAKOUT_LONG" not in fam_u:
+            sell_s = (close < dc_low) & (close < ema_t) & (adx14 >= adx_min) & vol_ok & ent_ok
+        exit_l_s = (close < dc_exit_l) | (close < ema_t)
+        exit_s_s = (close > dc_exit_s) | (close > ema_t)
+        reason_buy = f"Donchian({dc_n}) Breakout & EMA({ema_n}) & ADX>={adx_min} & Vol>{vol_mult}x"
+        reason_sell = f"Donchian({dc_n}) Breakdown & EMA({ema_n}) & ADX>={adx_min}"
+        reason_exit = f"Lost Donchian({dc_exit_n}) or EMA({ema_n})"
+
+    # 3. VWAP_TREND_VOLUME
+    elif "VWAP" in fam_u or sid in ("RES-NDX-008-REV", "RES-FUT-ES-001"):
+        vwap_n = int(p.get("vwap_period") or p.get("fast_period") or 20)
+        ema_n = int(p.get("ema_trend") or p.get("slow_period") or 50)
+        adx_min = float(p.get("adx_min") or 20.0)
+        vol_mult = float(p.get("vol_mult") if p.get("vol_mult") is not None else 1.0)
+
+        if ("vwap", vwap_n) not in pc:
+            pc[("vwap", vwap_n)] = (close * vol).rolling(vwap_n).sum() / vol.rolling(vwap_n).sum().replace(0, np.nan)
+        vwap = pc[("vwap", vwap_n)]
+        ema_t = get_ema(ema_n)
+        adx14 = get_adx14()
+        vol_sma20 = get_vol_sma20()
+        has_real_vol = bool(vol.std() > 1e-6 and not (vol <= 1.0).all())
+        vol_ok = (vol >= vol_mult * vol_sma20) if (vol_mult > 0 and has_real_vol) else pd.Series(True, index=df.index)
+
+        buy_s = (close.shift(1) <= vwap.shift(1)) & (close > vwap) & (close > ema_t) & (adx14 >= adx_min) & vol_ok
+        if not long_only:
+            sell_s = (close.shift(1) >= vwap.shift(1)) & (close < vwap) & (close < ema_t) & (adx14 >= adx_min) & vol_ok
+        exit_l_s = close < (vwap - 0.5 * atr_s)
+        exit_s_s = close > (vwap + 0.5 * atr_s)
+        reason_buy = f"VWAP({vwap_n}) Bull Cross & EMA({ema_n}) & ADX>={adx_min}"
+        reason_sell = f"VWAP({vwap_n}) Bear Cross & EMA({ema_n}) & ADX>={adx_min}"
+        reason_exit = f"Lost VWAP({vwap_n})"
+
+    # 4. EMA_BB_PULLBACK (incl. QUANT_ALPHA con EMA(fast/slow) · BB stdσ)
+    elif "EMA_BB_PULLBACK" in fam_u or re.search(r"EMA\((\d+)/(\d+)\).*BB\s*([\d.]+)", str(trig or "")):
+        m_hybrid = re.search(r"EMA\((\d+)/(\d+)\).*BB\s*([\d.]+)", str(trig or ""))
+        fast_n = int(p.get("fast_period") or (m_hybrid.group(1) if m_hybrid else 12))
+        slow_n = int(p.get("slow_period") or (m_hybrid.group(2) if m_hybrid else 36))
+        bb_std = float(p.get("std_dev") or (m_hybrid.group(3) if m_hybrid else 2.0))
+        adx_min = float(p.get("adx_min") or 0.0)
+
+        ema_f = get_ema(fast_n)
+        ema_s = get_ema(slow_n)
+        sma20 = get_sma(20)
+        std20 = get_std(20)
         upper_bb = sma20 + bb_std * std20
         lower_bb = sma20 - bb_std * std20
+        adx14 = get_adx14()
+        adx_ok = (adx14 >= adx_min) if adx_min > 0 else pd.Series(True, index=df.index)
 
-        # Long pullback/breakout or short pullback
-        if ema_f.iloc[-1] > ema_s.iloc[-1] and (close.iloc[-1] <= lower_bb.iloc[-1] or (close.iloc[-2] <= lower_bb.iloc[-2] and close.iloc[-1] > close.iloc[-2])):
-            signal = "BUY"
-            reason = f"EMA({fast_n}>{slow_n}) & LowerBB({bb_std}s)"
-        elif ema_f.iloc[-1] < ema_s.iloc[-1] and (close.iloc[-1] >= upper_bb.iloc[-1] or (close.iloc[-2] >= upper_bb.iloc[-2] and close.iloc[-1] < close.iloc[-2])):
-            signal = "SELL"
-            reason = f"EMA({fast_n}<{slow_n}) & UpperBB({bb_std}s)"
+        buy_s = (ema_f > ema_s) & adx_ok & ((close <= lower_bb) | ((close.shift(1) <= lower_bb.shift(1)) & (close > close.shift(1))))
+        if not long_only:
+            sell_s = (ema_f < ema_s) & adx_ok & ((close >= upper_bb) | ((close.shift(1) >= upper_bb.shift(1)) & (close < close.shift(1))))
+        exit_l_s = close < ema_s
+        exit_s_s = close > ema_s
+        reason_buy = f"EMA({fast_n}>{slow_n}) & LowerBB({bb_std}s)"
+        reason_sell = f"EMA({fast_n}<{slow_n}) & UpperBB({bb_std}s)"
+        reason_exit = f"Lost EMA({slow_n})"
 
-    # 2. Bollinger Dip Reversion (CAP-SPX-006, CAP-NDX-005)
-    elif "Bollinger Dip" in fam or sid in ("CAP-SPX-006", "CAP-NDX-005"):
+    # 5. SUPERTREND_ADX_FOLLOW
+    elif "SUPERTREND" in fam_u:
+        st_p = int(p.get("st_period") or p.get("fast_period") or 10)
+        st_m = float(p.get("st_mult") or p.get("std_dev") or 3.0)
+        adx_min = float(p.get("adx_min") or 20.0)
+        if ("st", st_p, st_m) not in pc:
+            pc[("st", st_p, st_m)] = _supertrend(df, period=st_p, multiplier=st_m)
+        _, st_dir = pc[("st", st_p, st_m)]
+        adx14 = get_adx14()
+        buy_s = (st_dir.shift(1) == -1) & (st_dir == 1) & (adx14 >= adx_min)
+        if not long_only:
+            sell_s = (st_dir.shift(1) == 1) & (st_dir == -1) & (adx14 >= adx_min)
+        exit_l_s = st_dir == -1
+        exit_s_s = st_dir == 1
+        reason_buy = f"Supertrend({st_p},{st_m}) Bull Flip & ADX>={adx_min}"
+        reason_sell = f"Supertrend({st_p},{st_m}) Bear Flip & ADX>={adx_min}"
+        reason_exit = f"Supertrend({st_p},{st_m}) Flip"
+
+    # 5b. SESSION_ORB_BREAKOUT (Opening Range / Session Impulse Breakout 100% causal)
+    elif "SESSION_ORB" in fam_u or "ORB_BREAKOUT" in fam_u:
+        orb_n = int(p.get("orb_bars") or p.get("fast_period") or 12)
+        ema_n = int(p.get("ema_trend") or p.get("slow_period") or 55)
+        adx_min = float(p.get("adx_min") or 18.0)
+        if ("orb_h", orb_n) not in pc:
+            pc[("orb_h", orb_n)] = high.rolling(orb_n).max().shift(1)
+            pc[("orb_l", orb_n)] = low.rolling(orb_n).min().shift(1)
+        orb_h = pc[("orb_h", orb_n)]
+        orb_l = pc[("orb_l", orb_n)]
+        ema_t = get_ema(ema_n)
+        adx_s = get_adx14()
+        buy_s = (close > orb_h) & (close > ema_t) & (adx_s >= adx_min)
+        if not long_only:
+            sell_s = (close < orb_l) & (close < ema_t) & (adx_s >= adx_min)
+        exit_l_s = close < ema_t
+        exit_s_s = close > ema_t
+        reason_buy = f"SessionORB({orb_n}) Bull & EMA({ema_n}) & ADX({adx_n})>={adx_min}"
+        reason_sell = f"SessionORB({orb_n}) Bear & EMA({ema_n}) & ADX({adx_n})>={adx_min}"
+        reason_exit = f"Lost EMA({ema_n})"
+
+    # 5c. ZSCORE_VWAP_REVERSION (Reversión estadística por Z-Score causal)
+    elif "ZSCORE" in fam_u:
+        z_n = int(p.get("z_period") or p.get("bb_period") or 20)
+        z_th = float(p.get("z_thresh") or p.get("std_dev") or 2.0)
+        rsi_low = float(p.get("rsi_low") or 35.0)
+        rsi_high = float(p.get("rsi_high") or 65.0)
+        ema_n = int(p.get("ema_trend") or 89)
+        sma_z = get_sma(z_n)
+        std_z = get_std(z_n).replace(0, np.nan)
+        z_score = (close - sma_z) / std_z
+        rsi_s = get_rsi14()
+        ema_t = get_ema(ema_n)
+        buy_s = (z_score <= -z_th) & (rsi_s <= rsi_low) & (close > ema_t)
+        if not long_only:
+            sell_s = (z_score >= z_th) & (rsi_s >= rsi_high) & (close < ema_t)
+        exit_l_s = z_score >= 0.0
+        exit_s_s = z_score <= 0.0
+        reason_buy = f"ZScore({z_n})<=-{z_th} & RSI({rsi_n})<={rsi_low} & >EMA({ema_n})"
+        reason_sell = f"ZScore({z_n})>={z_th} & RSI({rsi_n})>={rsi_high} & <EMA({ema_n})"
+        reason_exit = f"ZScore({z_n}) Mean Reversion"
+
+    # 5d. LIQUIDITY_SWEEP_REVERSAL (Barrido de liquidez + rechazo en cierre de vela)
+    elif "LIQUIDITY_SWEEP" in fam_u:
+        sw_n = int(p.get("sweep_bars") or p.get("fast_period") or 20)
+        ema_n = int(p.get("ema_trend") or 89)
+        rsi_low = float(p.get("rsi_low") or 40.0)
+        rsi_high = float(p.get("rsi_high") or 60.0)
+        if ("sw_l", sw_n) not in pc:
+            pc[("sw_l", sw_n)] = low.rolling(sw_n).min().shift(1)
+            pc[("sw_h", sw_n)] = high.rolling(sw_n).max().shift(1)
+        prev_l = pc[("sw_l", sw_n)]
+        prev_h = pc[("sw_h", sw_n)]
+        ema_t = get_ema(ema_n)
+        rsi_s = get_rsi14()
+        o_bar = df["Open"]
+        buy_s = (low < prev_l) & (close > prev_l) & (close > o_bar) & (rsi_s <= rsi_low) & (close > ema_t)
+        if not long_only:
+            sell_s = (high > prev_h) & (close < prev_h) & (close < o_bar) & (rsi_s >= rsi_high) & (close < ema_t)
+        exit_l_s = close < prev_l
+        exit_s_s = close > prev_h
+        reason_buy = f"LiquiditySweep({sw_n}) Bull Rejection & EMA({ema_n})"
+        reason_sell = f"LiquiditySweep({sw_n}) Bear Rejection & EMA({ema_n})"
+        reason_exit = f"Sweep({sw_n}) Invalidation"
+
+    # 6. BOLLINGER_RSI_REVERSION & Legacy Bollinger Dip / Session Mean Reversion
+    elif (
+        "BOLLINGER_RSI" in fam_u
+        or "BOLLINGER DIP" in fam_u
+        or "SESSION MEAN REVERSION" in fam_u
+        or sid in ("CAP-SPX-006", "CAP-NDX-005", "PROP-FX-EUR-001")
+    ):
+        if sid in ("CAP-SPX-006", "CAP-NDX-005") or "BOLLINGER DIP" in fam_u:
+            ema200 = get_ema(200)
+            sma20 = get_sma(20)
+            std20 = get_std(20)
+            lower_bb = sma20 - 1.2 * std20
+            buy_s = (close < lower_bb) & (close > ema200)
+            exit_l_s = close > sma20
+            sl_mult, tp_mult = 1.5, 2.5
+            reason_buy = "Close < LowerBB(20,1.2) & > EMA200"
+            reason_exit = "Close > MiddleBB(20)"
+        elif sid == "PROP-FX-EUR-001" or "SESSION MEAN REVERSION" in fam_u:
+            hrs = df.index.hour
+            sma24 = get_sma(24)
+            std24 = get_std(24)
+            lower_bb = sma24 - 2.0 * std24
+            rsi14 = get_rsi14()
+            buy_s = (hrs >= 7) & (hrs <= 17) & (close < lower_bb) & (rsi14 < 35.0)
+            exit_l_s = close > sma24
+            sl_mult, tp_mult = 1.5, 2.0
+            reason_buy = "Session(7-17) & LowerBB(24,2.0) & RSI<35"
+            reason_exit = "Mean Reversion MiddleBB(24)"
+        else:
+            bb_n = int(p.get("bb_period") or p.get("fast_period") or 20)
+            bb_std = float(p.get("std_dev") or 2.0)
+            rsi_low = float(p.get("rsi_low") or 35.0)
+            rsi_high = float(p.get("rsi_high") or 65.0)
+            ema_n = int(p.get("ema_trend") or p.get("slow_period") or 100)
+            sma = get_sma(bb_n)
+            std = get_std(bb_n)
+            lower_bb = sma - bb_std * std
+            upper_bb = sma + bb_std * std
+            rsi14 = get_rsi14()
+            ema_t = get_ema(ema_n)
+            buy_s = (close < lower_bb) & (rsi14 < rsi_low) & (close > ema_t)
+            if not long_only:
+                sell_s = (close > upper_bb) & (rsi14 > rsi_high) & (close < ema_t)
+            exit_l_s = close > sma
+            exit_s_s = close < sma
+            reason_buy = f"BB({bb_n},{bb_std}) & RSI<{rsi_low} & >EMA({ema_n})"
+            reason_sell = f"UpperBB({bb_n},{bb_std}) & RSI>{rsi_high} & <EMA({ema_n})"
+            reason_exit = f"Mean Reversion SMA({bb_n})"
+
+    # 7. Legacy Opening Range (CAP-NDX-008/009/010)
+    elif "OPENING RANGE" in fam_u or sid in ("CAP-NDX-008", "CAP-NDX-009", "CAP-NDX-010"):
+        hrs = df.index.hour
+        o_bar = df["Open"]
+        rng = (high - low).clip(lower=1e-6)
+        body_ratio = (close - o_bar).abs() / rng
         ema200 = close.ewm(span=200, adjust=False).mean()
-        sma20 = close.rolling(20).mean()
-        std20 = close.rolling(20).std()
-        lower_bb = sma20 - 1.2 * std20
-        if close.iloc[-1] < lower_bb.iloc[-1] and close.iloc[-1] > ema200.iloc[-1]:
-            signal = "BUY"
-            reason = "Close < LowerBB(20,1.2) & > EMA200"
-        elif close.iloc[-1] > sma20.iloc[-1]:
-            signal = "EXIT"
-            reason = "Close > MiddleBB(20)"
-        sl_mult, tp_mult = 1.5, 2.5
+        in_open = (hrs == 14) | (hrs == 15)
+        if sid == "CAP-NDX-008":
+            buy_s = in_open & (close > o_bar)
+            sl_mult, tp_mult = 1.5, 3.0
+            reason_buy = "15h Opening Bullish (1:2)"
+        elif sid == "CAP-NDX-009":
+            buy_s = in_open & (body_ratio >= 0.50) & (close > o_bar) & (close > ema200)
+            sell_s = in_open & (body_ratio >= 0.50) & (close < o_bar) & (close < ema200)
+            sl_mult, tp_mult = 1.5, 3.0
+            reason_buy = "Arquetipo 1: Body>=50% & >EMA200"
+            reason_sell = "Arquetipo 1: Body>=50% & <EMA200"
+        else:
+            buy_s = in_open & (rng >= 1.2 * atr_s) & (close > o_bar)
+            sell_s = in_open & (rng >= 1.2 * atr_s) & (close < o_bar)
+            sl_mult, tp_mult = 1.5, 2.5
+            reason_buy = "Arquetipo 2: Range>=1.2ATR Bull"
+            reason_sell = "Arquetipo 2: Range>=1.2ATR Bear"
+        exit_l_s = hrs >= 20
+        exit_s_s = hrs >= 20
+        reason_exit = "EOD Flat Rule (21:00/22:00 CET)"
 
-    # 3. Nasdaq 100 Opening Range (CAP-NDX-008, CAP-NDX-009, CAP-NDX-010)
-    elif "Opening Range" in fam or sid in ("CAP-NDX-008", "CAP-NDX-009", "CAP-NDX-010"):
-        now_utc = work_df.index[-1]
-        # 15:00 CET = 14:00 UTC (winter)
-        if now_utc.hour in (14, 15):
-            o_bar, c_bar = float(work_df["Open"].iloc[-1]), float(close.iloc[-1])
-            h_bar, l_bar = float(high.iloc[-1]), float(low.iloc[-1])
-            rng = max(h_bar - l_bar, 1e-6)
-            body_ratio = abs(c_bar - o_bar) / rng
-            ema200 = float(close.ewm(span=200, adjust=False).mean().iloc[-1])
-            if sid == "CAP-NDX-008":
-                if c_bar > o_bar:
-                    signal = "BUY"
-                    reason = "15h Opening Bullish (1:2)"
-                    sl_mult, tp_mult = 1.5, 3.0
-            elif sid == "CAP-NDX-009":
-                if body_ratio >= 0.50:
-                    if c_bar > o_bar and c_bar > ema200:
-                        signal = "BUY"
-                        reason = "Arquetipo 1: Body>=50% & >EMA200"
-                    elif c_bar < o_bar and c_bar < ema200:
-                        signal = "SELL"
-                        reason = "Arquetipo 1: Body>=50% & <EMA200"
-                    sl_mult, tp_mult = 1.5, 3.0
-            elif sid == "CAP-NDX-010":
-                if rng >= 1.2 * last_atr:
-                    if c_bar > o_bar:
-                        signal = "BUY"
-                        reason = "Arquetipo 2: Range>=1.2ATR Bull"
-                    else:
-                        signal = "SELL"
-                        reason = "Arquetipo 2: Range>=1.2ATR Bear"
-                    sl_mult, tp_mult = 1.5, 2.5
-        elif now_utc.hour >= 20:
-            signal = "EXIT"
-            reason = "EOD Flat Rule (21:00/22:00 CET)"
-
-    # 4. Session Mean Reversion (PROP-FX-EUR-001)
-    elif "Session Mean Reversion" in fam or sid == "PROP-FX-EUR-001":
-        hr = work_df.index[-1].hour
-        sma24 = close.rolling(24).mean()
-        std24 = close.rolling(24).std()
-        lower_bb = sma24 - 2.0 * std24
-        rsi14 = _rsi(close, 14)
-        if 7 <= hr <= 17 and close.iloc[-1] < lower_bb.iloc[-1] and rsi14.iloc[-1] < 35:
-            signal = "BUY"
-            reason = "Session(7-17) & LowerBB(24,2.0) & RSI<35"
-        elif close.iloc[-1] > sma24.iloc[-1]:
-            signal = "EXIT"
-            reason = "Mean Reversion MiddleBB(24)"
-        sl_mult, tp_mult = 1.5, 2.0
-
-    # 5. Keltner Exhaustion (RES-SPX-007-REV)
-    elif "Keltner" in fam or sid == "RES-SPX-007-REV":
+    # 8. Keltner Exhaustion (RES-SPX-007-REV)
+    elif "KELTNER" in fam_u or sid == "RES-SPX-007-REV":
         ema20 = close.ewm(span=20, adjust=False).mean()
         lower_kc = ema20 - 1.5 * atr_s
         rsi14 = _rsi(close, 14)
-        if close.iloc[-1] < lower_kc.iloc[-1] and rsi14.iloc[-1] < 30:
-            signal = "BUY"
-            reason = "Close < LowerKC(20,1.5) & RSI<30"
-        elif close.iloc[-1] > ema20.iloc[-1]:
-            signal = "EXIT"
-            reason = "Mean Reversion EMA20"
+        buy_s = (close < lower_kc) & (rsi14 < 30.0)
+        exit_l_s = close > ema20
         sl_mult, tp_mult = 1.5, 2.5
+        reason_buy = "Close < LowerKC(20,1.5) & RSI<30"
+        reason_exit = "Mean Reversion EMA20"
 
-    # 6. VWAP Pullback / Trend Following
-    elif "VWAP" in fam or sid in ("RES-NDX-008-REV", "STRAT-20261024-028", "RES-FUT-ES-001"):
-        vol = work_df["Volume"].replace(0, 1.0)
-        vwap = (close * vol).rolling(20).sum() / vol.rolling(20).sum()
-        adx14 = _adx(work_df, 14)
-        if close.iloc[-2] <= vwap.iloc[-2] and close.iloc[-1] > vwap.iloc[-1] and (np.isnan(adx14.iloc[-1]) or adx14.iloc[-1] > 20):
-            signal = "BUY"
-            reason = "Cross above VWAP(20)"
-        elif close.iloc[-1] < vwap.iloc[-1] - 0.5 * last_atr:
-            signal = "EXIT"
-            reason = "Lost VWAP"
+    # 9. London Breakout (RES-EUR-002-LON)
+    elif "LONDON BREAKOUT" in fam_u or sid == "RES-EUR-002-LON":
+        hrs = df.index.hour
+        prev_max = high.rolling(4).max().shift(1)
+        buy_s = (hrs == 8) & (high > prev_max)
         sl_mult, tp_mult = 1.5, 2.5
+        reason_buy = "London 08:00 Breakout"
 
-    # 7. London Breakout (RES-EUR-002-LON)
-    elif "London Breakout" in fam or sid == "RES-EUR-002-LON":
-        hr = work_df.index[-1].hour
-        if hr == 8 and len(work_df) > 5:
-            prev_max = high.iloc[-5:-1].max()
-            if high.iloc[-1] > prev_max:
-                signal = "BUY"
-                reason = "London 08:00 Breakout"
-        sl_mult, tp_mult = 1.5, 2.5
-
-    # 8. Donchian Trend Following (RES-CRYPTO-ETH-001)
-    elif "Donchian" in fam or sid == "RES-CRYPTO-ETH-001":
-        dc_high = high.rolling(20).max().shift(1)
-        dc_low = low.rolling(10).min().shift(1)
-        if close.iloc[-1] > dc_high.iloc[-1]:
-            signal = "BUY"
-            reason = "Close > UpperDonchian(20)"
-        elif close.iloc[-1] < dc_low.iloc[-1]:
-            signal = "EXIT"
-            reason = "Close < LowerDonchian(10)"
-        sl_mult, tp_mult = 2.0, 3.0
-
-    # 9. Generic Fallback (20261107 series or RSI+BB)
     else:
-        sma20 = close.rolling(20).mean()
-        std20 = close.rolling(20).std()
-        rsi14 = _rsi(close, 14)
-        if close.iloc[-1] < (sma20.iloc[-1] - 1.5 * std20.iloc[-1]) and rsi14.iloc[-1] < 40:
-            signal = "BUY"
-            reason = "Generic BB(20,1.5) & RSI<40"
-        elif close.iloc[-1] > (sma20.iloc[-1] + 1.5 * std20.iloc[-1]) and rsi14.iloc[-1] > 60:
-            signal = "SELL"
-            reason = "Generic UpperBB(20,1.5) & RSI>60"
+        mapped = False
+
+    # Filtros opcionales de sesión y volatilidad relativa (100% causales)
+    session_mode = str(p.get("session_mode") or "24_7").lower()
+    if session_mode != "24_7" and hasattr(df.index, "hour"):
+        hrs = df.index.hour
+        if session_mode == "rth_open":
+            sess_mask = (hrs >= 13) & (hrs <= 16)
+        elif session_mode == "rth_full":
+            sess_mask = (hrs >= 13) & (hrs <= 20)
+        elif session_mode == "london_ny":
+            sess_mask = ((hrs >= 7) & (hrs <= 10)) | ((hrs >= 13) & (hrs <= 16))
+        else:
+            sess_mask = pd.Series(True, index=df.index)
+        buy_s = buy_s & sess_mask
+        sell_s = sell_s & sess_mask
+
+    atr_rel_min = float(p.get("atr_rel_min") or 0.0)
+    if atr_rel_min > 0.0:
+        if ("atr_ma50", atr_n) not in pc:
+            pc[("atr_ma50", atr_n)] = atr_s.rolling(50).mean()
+        vol_regime_ok = atr_s >= (pc[("atr_ma50", atr_n)] * atr_rel_min)
+        buy_s = buy_s & vol_regime_ok
+        sell_s = sell_s & vol_regime_ok
+
+    def _to_bool_arr(x) -> np.ndarray:
+        if isinstance(x, (pd.Series, pd.Index)):
+            return x.fillna(False).to_numpy(dtype=np.bool_)
+        if isinstance(x, bool):
+            return np.full(len(df), x, dtype=np.bool_)
+        return np.asarray(x, dtype=np.bool_)
+
+    return {
+        "mapped": mapped,
+        "buy": _to_bool_arr(buy_s),
+        "sell": _to_bool_arr(sell_s),
+        "exit_long": _to_bool_arr(exit_l_s),
+        "exit_short": _to_bool_arr(exit_s_s),
+        "atr": atr_s.values.astype(np.float64),
+        "sl_mult": sl_mult,
+        "tp_mult": tp_mult,
+        "reason_buy": reason_buy,
+        "reason_sell": reason_sell,
+        "reason_exit": reason_exit,
+    }
+
+
+def evaluate_strategy_signal(
+    strat: dict,
+    df: pd.DataFrame,
+    open_direction: Optional[str] = None,
+) -> dict:
+    """
+    Evaluates a single strategy on its OHLCV DataFrame (zero look-ahead: uses last closed bar -1).
+    Returns dict: {signal: 'BUY'|'SELL'|'EXIT'|'HOLD', price, atr, sl_dist, tp_dist, reason, bar_ts}
+    """
+    if df.empty or len(df) < 60:
+        return {"signal": "HOLD", "reason": "Insufficient data"}
+
+    interval = parse_timeframe_interval(strat.get("timeframe", "1h"))
+    work_df = df
+    # Re-muestreo limpio si la serie base es más fina que la temporalidad objetivo
+    resample_rules = {
+        "2m": ("2min", pd.Timedelta(minutes=1.5)),
+        "3m": ("3min", pd.Timedelta(minutes=2.5)),
+        "30m": ("30min", pd.Timedelta(minutes=25)),
+        "2h": ("2h", pd.Timedelta(hours=1.5)),
+        "3h": ("3h", pd.Timedelta(hours=2.5)),
+        "4h": ("4h", pd.Timedelta(hours=3.0)),
+        "12h": ("12h", pd.Timedelta(hours=8.0)),
+        "1d": ("1D", pd.Timedelta(hours=20.0)),
+    }
+    if interval in resample_rules and len(df) > 100:
+        rule_str, min_med = resample_rules[interval]
+        deltas = df.index.to_series().diff().dropna()
+        if not deltas.empty and deltas.median() < min_med:
+            work_df = df.resample(rule_str).agg(
+                {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
+            ).dropna()
+
+    if len(work_df) < 50:
+        return {"signal": "HOLD", "reason": "Insufficient resampled bars"}
+
+    # Evaluar siempre sobre velas cerradas (excluyendo la barra actual en formación)
+    if len(work_df) > 55:
+        work_df = work_df.iloc[:-1]
+
+    bar_ts = str(work_df.index[-1])
+    last_price = float(work_df["Close"].iloc[-1])
+
+    sid = strat["strategy_id"]
+    fam = strat.get("family") or strat.get("macro_anchor") or ""
+    trig = strat.get("symbolic_trigger", "")
+    params = strat.get("params") if isinstance(strat.get("params"), dict) else _parse_params_json(strat.get("params_raw", ""))
+    if strat.get("sl_mult") is not None and params.get("sl_atr_mult") is None:
+        params["sl_atr_mult"] = strat["sl_mult"]
+    if strat.get("tp_mult") is not None and params.get("tp_atr_mult") is None:
+        params["tp_atr_mult"] = strat["tp_mult"]
+
+    is_crypto = str(strat.get("asset", "")).upper() in CRYPTO_ASSETS
+    allow_short_flag = not bool(params.get("long_only", not is_crypto))
+    res = compute_causal_signals(
+        work_df,
+        family=fam,
+        params=params,
+        sid=sid,
+        trig=trig,
+        allow_short=allow_short_flag,
+    )
+
+    atr_val = float(res["atr"][-1]) if not np.isnan(res["atr"][-1]) else last_price * 0.005
+    atr_val = max(atr_val, last_price * 0.001)
+    sl_mult = res["sl_mult"]
+    tp_mult = res["tp_mult"]
+
+    signal = "HOLD"
+    reason = "No trigger"
+    if not res["mapped"]:
+        signal = "HOLD"
+        reason = "Unmapped strategy (no generic fallback)"
+    else:
+        b_now = bool(res["buy"][-1])
+        s_now = bool(res["sell"][-1])
+        ex_l_now = bool(res["exit_long"][-1])
+        ex_s_now = bool(res["exit_short"][-1])
+
+        if open_direction == "BUY":
+            if ex_l_now:
+                signal, reason = "EXIT", res["reason_exit"]
+        elif open_direction == "SELL":
+            if ex_s_now:
+                signal, reason = "EXIT", res["reason_exit"]
+        else:
+            if b_now:
+                signal, reason = "BUY", res["reason_buy"]
+            elif s_now:
+                signal, reason = "SELL", res["reason_sell"]
+            elif ex_l_now:
+                signal, reason = "EXIT", res["reason_exit"]
 
     return {
         "signal": signal,
         "price": last_price,
-        "atr": last_atr,
-        "sl_dist": sl_mult * last_atr,
-        "tp_dist": tp_mult * last_atr,
+        "atr": atr_val,
+        "sl_dist": sl_mult * atr_val,
+        "tp_dist": tp_mult * atr_val,
         "reason": reason,
+        "bar_ts": bar_ts,
+        "timeframe_used": interval,
     }
