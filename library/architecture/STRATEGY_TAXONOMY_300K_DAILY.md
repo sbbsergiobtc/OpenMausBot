@@ -18,22 +18,24 @@ En cada uno de los 3 ciclos diarios, el motor vectorizado `JevScreener` explora 
 
 ---
 
-## 2. Distribución de las 100.000 Combinaciones por Ciclo entre las 3 Mesas Operativas
+## 2. Distribución Especializada por Ciclo (Cero Trabajo Duplicado · 7 Temporalidades Oficiales)
 
-Cada ciclo de **100.000 estrategias** se reparte en una matriz estructurada según vehículo y horizonte:
+Temporalidades oficiales activas (**7**): **`5m`, `15m`, `30m`, `1h`, `2h`, `3h`, `4h`** (eliminadas `1m`, `2m`, `3m`, `12h` y `1d`).
+Cada uno de los 3 horarios (`08:00`, `14:00`, `20:00 CET`) ejecuta un bloque distinto para no saturar el VPS y registra sus evaluaciones en `data/screener_evaluated_registry.json` + `library/audit/SCREENER_MEMORY_INDEX.md`:
 
-1. **Mesa 1 · Capital Propio Multi-Año (`40.000` combinaciones/ciclo = `120.000`/día):**
-   - **Activos:** `BTC`, `ETH`, `SOL` (Crypto multi-año nativo) y `SPX`, `NDX`, `EUR_USD` (TradFi 10 Años).
-   - **Timeframes:** `15m`, `1h`, `4h`.
-   - **Familias exploradas:** *Trend-Following Breakout* (Donchian + EMA + ADX), *Volatility Squeeze Expansion* (BB/KC + KAMA + Volume Spike), *Multi-Day Pullback Continuation* (EMA 50/200 + RSI2/CRSIDip), y *Statistical Mean-Reversion* (Z-Score + Bollinger + Hurst $< 0.48$).
-   - **Requisitos Mandatorios:** $\text{CAGR Anual} \ge 30.0\%$, **Superar Buy & Hold Anual ($\text{CAGR} > \text{BnH}$)**, $\text{MaxDD} \le 20.0\%$, Sizing dinámico **1.0% del equity por trade**.
+1. **Ciclo `08:00 CET` · Mesa Prop Firm Sprint (Futuros CME & CFDs · Último año `365d`):**
+   - **Activos:** `NDX` (`US100`), `SPX` (`US500`) y `EUR_USD` (solo CFD `15m/30m`), 100% Flat EOD.
+   - **Timeframes:** **`5m`, `15m`, `30m`**.
+   - **Requisitos:** Target **6.0%** (Futuros) / **8.0%** (CFDs), Daily Loss Limit respetado, Max DD **≤ 3.0–4.0%** (Futuros) / **≤ 8.0%** (CFDs), Consistencia 40% en evaluación, Time-to-Target **`< 30d`** (Tier Oro **`≤ 15d`**).
 
-2. **Mesa 2 · Cuentas de Fondeo Futuros CME Globex (`30.000` combinaciones/ciclo = `90.000`/día):**
-   - **Activos y Sesión:** Exclusivamente `US500` (ES/MES) y `US100` (NQ/MNQ) en `5m` RTH (`09:30–16:00 ET`), 100% Flat al cierre diario.
-   - **Familias exploradas:** *NY Opening Range Breakout (ORB 15m/30m)*, *VWAP Institutional Trend Pullback*, *Extreme Statistical Reversion to VWAP* ($\pm 2.5\sigma$ + RSI), *RTH Microstructure Momentum Thrust*.
-   - **Requisitos Mandatorios:** Profit Target **$6.0\%$**, Max Trailing EOD Drawdown **$\le 3.0\%$**, Time-to-Target **$< 30$ días naturales** (Prioridad **Tier Oro $< 15$ días naturales**).
+2. **Ciclo `14:00 CET` · Mesa Capital Propio Crypto (24/7 Hyperliquid/Binance · Máximo Histórico):**
+   - **Activos:** `BTC/USDC`, `ETH/USDC`, `SOL/USDC`.
+   - **Timeframes:** **`15m`, `30m`, `1h`, `2h`, `3h`, `4h`**.
+   - **Requisitos:** Split IS (70%) / OOS (30%) positivo, **Superar Buy & Hold ($\text{CAGR} > \text{BnH}$)**, $\text{MaxDD} \le 18.0\%$, salidas con **Trailing Stop / TP extendido (`≥ 5.5× ATR`)** y `DSR >= 0.65`.
 
-3. **Mesa 3 · Cuentas de Fondeo CFDs (`30.000` combinaciones/ciclo = `90.000`/día):**
-   - **Activos y Sesión:** Exclusivamente `US500` y `US100` en `5m` RTH (`09:30–16:00 ET`), 100% Flat antes del rollover.
-   - **Familias exploradas:** *High-Asymmetry Intraday Breakout*, *VWAP + Keltner Volatility Ignition*, *Intraday Exhaustion Fade* con filtro estricto de spread/slippage estresado ($\times 1.5$).
-   - **Requisitos Mandatorios:** Profit Target **$8.0\% - 10.0\%$**, Max Drawdown Diario **$\le 4.0\%$**, Max Drawdown Total **$\le 8.0\%$**, Time-to-Target **$< 30$ días naturales** (Prioridad **Tier Oro $< 15$ días naturales**).
+3. **Ciclo `20:00 CET` · Mesa Capital Propio TradFi (2016–2026 · Máximo Histórico):**
+   - **Activos:** `NDX`, `SPX`, `EUR_USD`.
+   - **Timeframes:** **`15m`, `30m`, `1h`, `2h`, `3h`, `4h`**.
+   - **Requisitos:** Histórico completo 2016–2026 (cubriendo mercados alcistas, bajistas y laterales), **Superar Buy & Hold ($\text{CAGR} > \text{BnH}$)** en índices, split IS/OOS positivo y `DSR >= 0.65`.
+
+> **Separación Estrategia vs. Cartera:** Cada estrategia individual optimiza su propia ventaja estadística (entrada, SL, Breakeven, Trailing Stop, TP). La activación/desactivación por régimen de mercado (Entropía de Shannon, Z-Score, volatilidad) a nivel multi-bot corresponde exclusivamente al orquestador de cartera (`jev/regime_orchestrator.py`).

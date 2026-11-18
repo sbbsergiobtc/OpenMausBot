@@ -123,17 +123,15 @@ def load_all_audited_strategies(
     return list(strategies.values())
 
 
-ALL_SUPPORTED_TIMEFRAMES = ("1m", "2m", "3m", "5m", "15m", "30m", "1h", "2h", "3h", "4h", "12h", "1d")
+ALL_SUPPORTED_TIMEFRAMES = ("5m", "15m", "30m", "1h", "2h", "3h", "4h")
 
 
 def parse_timeframe_interval(timeframe_str: str) -> str:
-    """Extrae cualquiera de las 12 temporalidades oficiales (1m..1d) respetando el orden."""
+    """Extrae cualquiera de las 7 temporalidades oficiales (5m..4h) respetando el orden."""
     tf_lower = str(timeframe_str or "1h").lower().strip()
-    for token in ("30m", "15m", "12h", "1m", "2m", "3m", "5m", "4h", "3h", "2h", "1h"):
+    for token in ("30m", "15m", "5m", "4h", "3h", "2h", "1h"):
         if token in tf_lower:
             return token
-    if "1d" in tf_lower or "d1" in tf_lower:
-        return "1d"
     return "1h"
 
 

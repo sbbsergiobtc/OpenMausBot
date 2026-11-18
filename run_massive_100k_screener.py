@@ -13,6 +13,7 @@ NORMA MANDATORIA ABSOLUTA:
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import sys
@@ -742,7 +743,7 @@ def evaluate_dataset_causal(
         min_trades = 15
         risk_grid = (0.010, 0.0125, 0.015)
 
-    mgmt_grid = [(0.0, 0.0), (1.0, 1.8)]
+    mgmt_grid = [(0.0, 0.0), (1.0, 1.8), (1.2, 2.2)]
 
     n_years = max((df.index[-1] - df.index[0]).total_seconds() / (365.25 * 86400.0), 0.1)
     c0 = float(df["Close"].iloc[0])
@@ -779,7 +780,7 @@ def evaluate_dataset_causal(
         tp_m = float(params["tp_atr_mult"])
 
         for be_r, trail_m in mgmt_grid:
-            tp_eff = max(tp_m, 4.5) if trail_m > 0.0 else tp_m
+            tp_eff = max(tp_m, 5.5) if trail_m > 0.0 else tp_m
             for risk_pct in risk_grid:
                 total_trials += 1
                 n_tr, wins, tot_pnl_pct, max_dd, pf, _, first_tgt_bar, trade_pnls, max_dll, max_single_pct = simulate_causal_bar_by_bar(
@@ -1057,17 +1058,63 @@ def audit_and_deploy(stage2: List[Dict[str, Any]], total_evals: int, today_tag: 
     return approved, rejected
 
 
+PROP_OFFICIAL_TFS = ["5m", "15m", "30m"]
+CAP_OFFICIAL_TFS = ["15m", "30m", "1h", "2h", "3h", "4h"]
+
+
+def _grid_signature(is_crypto: bool, is_prop: bool) -> str:
+    payload = json.dumps(build_param_grid(is_crypto=is_crypto, is_prop=is_prop), sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _load_screener_registry(path: Path) -> Dict[str, Any]:
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {"entries": {}}
+
+
+def _save_screener_registry(path: Path, reg: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _update_memory_index(reg: Dict[str, Any], index_path: Path) -> None:
+    index_path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# ÍNDICE DE MEMORIA DEL SCREENER CAUSAL (NO REPETICIÓN DE EXPERIMENTOS)",
+        f"- Actualizado: `{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}`",
+        "- Temporalidades activas (7): `5m, 15m, 30m, 1h, 2h, 3h, 4h` (eliminadas `1m, 2m, 3m, 12h, 1d`).",
+        "",
+        "| Clave (Mesa · Activo · TF) | Barras | Última Vela | Pruebas | Superan Filtro | Mejor ROI | Mejor CAGR | Último Ciclo |",
+        "| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :--- |",
+    ]
+    for k, v in sorted(reg.get("entries", {}).items()):
+        lines.append(
+            f"| `{k}` | {v.get('bars', 0)} | `{v.get('last_bar', '-')}` | {v.get('n_evals', 0)} | "
+            f"{v.get('n_survivors', 0)} | {v.get('best_roi', 0.0)}% | {v.get('best_cagr', '-')}% | {v.get('last_cycle', '-')} |"
+        )
+    index_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Screener Causal Cero Look-Ahead")
-    parser.add_argument("--cycle", type=str, default="MANUAL", help="0800, 1400, 2000 o MANUAL")
+    parser = argparse.ArgumentParser(description="Screener Causal Cero Look-Ahead (3 Ciclos Especializados)")
+    parser.add_argument("--cycle", type=str, default="MANUAL", help="0800 (Prop Firm), 1400 (Crypto), 2000 (TradFi), o MANUAL")
     parser.add_argument("--dry-run", action="store_true", help="Solo evalúa y muestra resultados sin desplegar")
+    parser.add_argument("--force", action="store_true", help="Fuerza re-evaluación ignorando memoria de última vela")
     args, _ = parser.parse_known_args()
 
     cycle_tag = args.cycle.upper()
     today_tag = time.strftime("%Y%m%d", time.gmtime())
 
+    run_prop = cycle_tag in ("0800", "MANUAL", "ALL")
+    run_crypto = cycle_tag in ("1400", "MANUAL", "ALL")
+    run_tradfi = cycle_tag in ("2000", "MANUAL", "ALL")
+
     print("=" * 80)
-    print(f"SCREENER CAUSAL CERO LOOK-AHEAD [CICLO: {cycle_tag}]")
+    print(f"SCREENER CAUSAL CERO LOOK-AHEAD [CICLO: {cycle_tag} | prop={run_prop} crypto={run_crypto} tradfi={run_tradfi}]")
     print(f"Timestamp: {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}")
     print("=" * 80)
 
@@ -1075,40 +1122,73 @@ def main():
     stage1_candidates: List[Dict[str, Any]] = []
     total_evals = 0
 
-    # 1. Cripto 24/7 (solo pares USDC Hyperliquid / respaldo Binance multianual; todas las temporalidades disponibles)
-    for sym in ["BTC", "ETH", "SOL"]:
-        for tf in ["1m", "2m", "3m", "5m", "15m", "30m", "1h", "2h", "3h", "4h", "12h", "1d"]:
-            df = load_crypto_dataset(sym, tf)
-            if df is not None:
-                cands, n_ev = evaluate_dataset_causal(df, sym, tf, "CAPITAL_PROPIO", dry_run=args.dry_run)
-                total_evals += n_ev
-                stage1_candidates.extend(cands)
-                print(f"  [CRYPTO {sym}/USDC {tf}] {len(df)} barras | {n_ev} pruebas causales -> {len(cands)} superan umbrales")
+    reg_path = BASE_DIR / "data" / "screener_evaluated_registry.json"
+    mem_index_path = BASE_DIR / "library" / "audit" / "SCREENER_MEMORY_INDEX.md"
+    registry = _load_screener_registry(reg_path)
+    entries = registry.setdefault("entries", {})
 
-    # 2. TradFi Capital Propio (máxima duración desde 2016; todas las temporalidades disponibles)
-    for sym in ["NDX", "SPX", "EUR_USD"]:
-        for tf in ["5m", "15m", "30m", "1h", "2h", "3h", "4h", "12h", "1d"]:
-            df = load_tradfi_dataset(sym, tf, prop_window_days=None)
-            if df is not None:
-                cands, n_ev = evaluate_dataset_causal(df, sym, tf, "CAPITAL_PROPIO", dry_run=args.dry_run)
-                total_evals += n_ev
-                stage1_candidates.extend(cands)
-                print(f"  [TRADFI {sym} {tf}] {len(df)} barras | {n_ev} pruebas causales -> {len(cands)} superan umbrales")
+    def _run_bucket(label: str, df: Optional[pd.DataFrame], sym: str, tf: str, mode: str, is_crypto: bool, is_prop: bool) -> None:
+        nonlocal total_evals
+        if df is None or len(df) < 200:
+            return
+        last_bar = str(df.index[-1])
+        ghash = _grid_signature(is_crypto=is_crypto, is_prop=is_prop)
+        reg_key = f"{mode}:{sym}:{tf}"
+        prev = entries.get(reg_key)
+        if not args.force and prev and prev.get("last_bar") == last_bar and prev.get("grid_hash") == ghash:
+            print(f"  [SKIP MEMORIA {label}] ya evaluado con misma última vela ({last_bar}) y mismo grid.")
+            return
 
-    # 3. Prop Firm (backtest de 1 año = 365 días, objetivo <= 15d ideal / <= 30d máximo)
-    for sym in ["NDX", "SPX", "EUR_USD"]:
-        tfs_prop = ["5m", "15m", "30m", "1h", "2h", "3h", "4h"] if sym in ("NDX", "SPX") else ["15m", "30m", "1h", "2h", "4h"]
-        for tf in tfs_prop:
-            df = load_tradfi_dataset(sym, tf, prop_window_days=365)
-            if df is not None:
+        cands, n_ev = evaluate_dataset_causal(df, sym, tf, mode, dry_run=args.dry_run)
+        total_evals += n_ev
+        stage1_candidates.extend(cands)
+        best_roi = max((c.get("total_pnl_pct", 0.0) for c in cands), default=0.0)
+        best_cagr = max((c.get("cagr_pct") or 0.0 for c in cands), default=0.0)
+        entries[reg_key] = {
+            "bars": int(len(df)),
+            "last_bar": last_bar,
+            "grid_hash": ghash,
+            "n_evals": int(n_ev),
+            "n_survivors": int(len(cands)),
+            "best_roi": round(float(best_roi), 2),
+            "best_cagr": round(float(best_cagr), 2),
+            "last_cycle": f"{today_tag}_{cycle_tag}",
+        }
+        print(f"  [{label}] {len(df)} barras | {n_ev} pruebas causales -> {len(cands)} superan umbrales")
+
+    # Ciclo 0800 · Turno 1: Prop Firm Sprint (365d · 5m, 15m, 30m)
+    if run_prop:
+        for sym in ["NDX", "SPX", "EUR_USD"]:
+            tfs_prop = PROP_OFFICIAL_TFS if sym in ("NDX", "SPX") else ["15m", "30m"]
+            for tf in tfs_prop:
+                df = load_tradfi_dataset(sym, tf, prop_window_days=365)
                 modes = ["PROP_FIRM_FUTURES", "PROP_FIRM_CFD"] if sym in ("NDX", "SPX") else ["PROP_FIRM_CFD"]
                 for mode in modes:
-                    cands, n_ev = evaluate_dataset_causal(df, sym, tf, mode, dry_run=args.dry_run)
-                    total_evals += n_ev
-                    stage1_candidates.extend(cands)
-                    print(f"  [{mode} {sym} {tf}] {len(df)} barras | {n_ev} pruebas causales -> {len(cands)} superan umbrales")
+                    _run_bucket(f"{mode} {sym} {tf}", df, sym, tf, mode, is_crypto=False, is_prop=True)
+
+    # Ciclo 1400 · Turno 2: Capital Propio Crypto 24/7 (Hyperliquid/Binance · 15m..4h)
+    if run_crypto:
+        for sym in ["BTC", "ETH", "SOL"]:
+            for tf in CAP_OFFICIAL_TFS:
+                df = load_crypto_dataset(sym, tf)
+                _run_bucket(f"CRYPTO {sym}/USDC {tf}", df, sym, tf, "CAPITAL_PROPIO", is_crypto=True, is_prop=False)
+
+    # Ciclo 2000 · Turno 3: Capital Propio TradFi 2016-2026 (NDX, SPX, EUR_USD · 15m..4h)
+    if run_tradfi:
+        for sym in ["NDX", "SPX", "EUR_USD"]:
+            for tf in CAP_OFFICIAL_TFS:
+                df = load_tradfi_dataset(sym, tf, prop_window_days=None)
+                _run_bucket(f"TRADFI {sym} {tf}", df, sym, tf, "CAPITAL_PROPIO", is_crypto=False, is_prop=False)
+
+    if not args.dry_run:
+        _save_screener_registry(reg_path, registry)
+        _update_memory_index(registry, mem_index_path)
 
     print(f"\n[ETAPA 1] {total_evals} backtests causales completados en {time.time() - t0:.2f}s -> {len(stage1_candidates)} candidatos.")
+    if not stage1_candidates:
+        print("[INFO] Sin nuevos candidatos en esta ventana.")
+        return
+
     stage2 = deduplicate_orthogonal(stage1_candidates)
     print(f"[ETAPA 2] {len(stage2)} familias ortogonales tras clustering.")
     approved, rejected = audit_and_deploy(stage2, total_evals, today_tag, cycle_tag, dry_run=args.dry_run)
