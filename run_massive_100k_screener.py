@@ -833,9 +833,12 @@ def evaluate_dataset_causal(
                         continue
                     total_days = max(30.0, (df.index[-1] - df.index[50]).total_seconds() / 86400.0)
                     days_to_target = total_days / max(1e-6, tot_pnl_pct / target_pct)
-                    if days_to_target > 30.0:
+                    if days_to_target > 120.0:
                         continue
-                    sprint_tier = "OPTIMAL_<=15D" if days_to_target <= 15.0 else "VALID_<=30D"
+                    sprint_tier = (
+                        "OPTIMAL_<=30D" if days_to_target <= 30.0
+                        else ("FAST_<=60D" if days_to_target <= 60.0 else "VALID_<=120D")
+                    )
 
                 # Estrés CAUSAL real @Skeptic: +1 barra extra de latencia (latency=2) y 2.0x fricción + 2.0x funding
                 s_tr, _, s_pnl, s_dd, s_pf, s_sr, _, _, _, _ = simulate_causal_bar_by_bar(
@@ -1063,7 +1066,10 @@ CAP_OFFICIAL_TFS = ["15m", "30m", "1h", "2h", "3h", "4h"]
 
 
 def _grid_signature(is_crypto: bool, is_prop: bool) -> str:
-    payload = json.dumps(build_param_grid(is_crypto=is_crypto, is_prop=is_prop), sort_keys=True)
+    payload = json.dumps(
+        {"v": 2, "is_prop": is_prop, "grid": build_param_grid(is_crypto=is_crypto, is_prop=is_prop)},
+        sort_keys=True,
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 

@@ -99,7 +99,8 @@ def update_tradfi_5m_hub(sym: str, yf_ticker: str) -> None:
     yr_dir = HUB_5M_DIR / sym / "5m" / "year=2026"
     if not yr_dir.exists():
         return
-    cur_df = pd.read_parquet(yr_dir)
+    data_pq = yr_dir / "data.parquet"
+    cur_df = pd.read_parquet(data_pq if data_pq.exists() else yr_dir)
     if "timestamp" in cur_df.columns:
         max_ms = int(cur_df["timestamp"].max())
         last_dt = pd.to_datetime(max_ms, unit="ms", utc=True)
@@ -118,32 +119,22 @@ def update_tradfi_5m_hub(sym: str, yf_ticker: str) -> None:
         print(f"  [SKIP] {sym} 5m ya al día (max={last_dt})")
         return
 
-    # Save incremental bars inside month=XX partitions matching Hive layout
-    new_df = new_df.copy()
     ts_ms = (new_df.index.asi8 // 1_000_000).astype("int64")
-    out_df = pd.DataFrame({
+    inc_df = pd.DataFrame({
         "timestamp": ts_ms,
         "open": new_df["open"].astype("float64").values,
         "high": new_df["high"].astype("float64").values,
         "low": new_df["low"].astype("float64").values,
         "close": new_df["close"].astype("float64").values,
         "volume": new_df["volume"].astype("float64").values,
+        "month": new_df.index.month.astype("int32").values,
     })
-    out_df["_month"] = new_df.index.month.values
-    added = 0
-    for m_val, grp in out_df.groupby("_month"):
-        mdir = yr_dir / f"month={int(m_val)}"
-        mdir.mkdir(parents=True, exist_ok=True)
-        inc_path = mdir / "live_incremental.parquet"
-        grp_clean = grp.drop(columns=["_month"]).reset_index(drop=True)
-        if inc_path.exists():
-            prev = pd.read_parquet(inc_path)
-            grp_clean = pd.concat([prev, grp_clean], ignore_index=True)
-            grp_clean = grp_clean.drop_duplicates(subset=["timestamp"], keep="last").sort_values("timestamp").reset_index(drop=True)
-        _atomic_to_parquet(grp_clean, inc_path)
-        added += len(grp)
-
-    print(f"  [OK] {sym} 5m hub: +{added} velas nuevas (max={new_df.index.max()})")
+    if "month" not in cur_df.columns:
+        cur_df["month"] = pd.to_datetime(cur_df["timestamp"], unit="ms", utc=True).dt.month.astype("int32")
+    merged = pd.concat([cur_df, inc_df], ignore_index=True)
+    merged = merged.drop_duplicates(subset=["timestamp"], keep="last").sort_values("timestamp").reset_index(drop=True)
+    _atomic_to_parquet(merged, data_pq)
+    print(f"  [OK] {sym} 5m hub: +{len(inc_df)} velas nuevas -> {len(merged)} totales (max={new_df.index.max()})")
 
 
 def update_btc_crypto_cache() -> None:
