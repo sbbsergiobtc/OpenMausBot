@@ -119,7 +119,7 @@ def update_tradfi_5m_hub(sym: str, yf_ticker: str) -> None:
         print(f"  [SKIP] {sym} 5m ya al día (max={last_dt})")
         return
 
-    ts_ms = (new_df.index.asi8 // 1_000_000).astype("int64")
+    ts_ms = (new_df.index.as_unit("ns").asi8 // 1_000_000).astype("int64")
     inc_df = pd.DataFrame({
         "timestamp": ts_ms,
         "open": new_df["open"].astype("float64").values,
@@ -129,9 +129,22 @@ def update_tradfi_5m_hub(sym: str, yf_ticker: str) -> None:
         "volume": new_df["volume"].astype("float64").values,
         "month": new_df.index.month.astype("int32").values,
     })
+    cur_df = cur_df[cur_df["timestamp"] >= 1_000_000_000_000].copy()
     if "month" not in cur_df.columns:
         cur_df["month"] = pd.to_datetime(cur_df["timestamp"], unit="ms", utc=True).dt.month.astype("int32")
-    merged = pd.concat([cur_df, inc_df], ignore_index=True)
+    # Merge any leftover live_incremental.parquet and remove conflicting Hive month=11/10 subdirs
+    extra_dfs = [cur_df]
+    for inc_p in yr_dir.glob("month=*/live_incremental.parquet"):
+        try:
+            inc_old = pd.read_parquet(inc_p)
+            if "month" not in inc_old.columns:
+                inc_old["month"] = pd.to_datetime(inc_old["timestamp"], unit="ms", utc=True).dt.month.astype("int32")
+            extra_dfs.append(inc_old)
+            inc_p.unlink()
+        except Exception:
+            pass
+    merged = pd.concat(extra_dfs + [inc_df], ignore_index=True)
+    merged["month"] = merged["month"].astype("int32")
     merged = merged.drop_duplicates(subset=["timestamp"], keep="last").sort_values("timestamp").reset_index(drop=True)
     _atomic_to_parquet(merged, data_pq)
     print(f"  [OK] {sym} 5m hub: +{len(inc_df)} velas nuevas -> {len(merged)} totales (max={new_df.index.max()})")

@@ -410,9 +410,11 @@ def _load_traidinghub_5m(symbol: str, years: Optional[Tuple[str, ...]] = None, r
     dfs = []
     for p5 in yr_dirs:
         try:
-            dfs.append(_normalize_df(pd.read_parquet(p5)))
-        except Exception:
-            pass
+            pq_file = p5 / "data.parquet"
+            target = pq_file if pq_file.exists() else p5
+            dfs.append(_normalize_df(pd.read_parquet(target)))
+        except Exception as e:
+            print(f"  [WARN] Error leyendo {p5}: {e}")
     if not dfs:
         return None
     df = pd.concat(dfs).sort_index()
