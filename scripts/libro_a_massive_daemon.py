@@ -31,7 +31,8 @@ from jev.hl_testnet_client import (
 
 MT5_URL = "http://127.0.0.1:8001"
 LIBRO_A_ACCOUNT = "53149480"
-RISK_PCT = 0.001  # 0.1% del equity vivo por trade (efecto compuesto)
+RISK_PCT = 0.001  # 0.1% del pool agregado ($1M) por trade en MT5/Pool
+INDIVIDUAL_RISK_PCT = 0.01  # 1.0% en el libro individual ($1,000) para paridad 1:1 con backtest
 INITIAL_POOL_EQUITY = 1000000.0
 STRAT_VIRTUAL_BASE = 1000.0
 TESTNET_TITULAR_STRATS = {"STRAT-20261024-028", "CAP-20261107-001", "CAP-20261107-002"}
@@ -114,6 +115,21 @@ def hl_get_l1_quote(asset, fallback_price):
     }
 
 
+def _atomic_write_json(path, data, indent=2):
+    import tempfile
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=indent, ensure_ascii=False)
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+
+
 def _append_hl_trade_history(trade_record):
     """Registra el trade cerrado en trades_history.json (manteniendo ultimos 500)."""
     os.makedirs(os.path.dirname(HL_TRADES_HISTORY_PATH), exist_ok=True)
@@ -129,8 +145,7 @@ def _append_hl_trade_history(trade_record):
     hist.append(trade_record)
     hist = hist[-500:]
     try:
-        with open(HL_TRADES_HISTORY_PATH, "w", encoding="utf-8") as f:
-            json.dump(hist, f, indent=2)
+        _atomic_write_json(HL_TRADES_HISTORY_PATH, hist)
     except Exception as e:
         print(f"[WARN] Error writing {HL_TRADES_HISTORY_PATH}: {e}")
 
@@ -243,7 +258,7 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_
             base_eq = STRAT_VIRTUAL_BASE
             entry["virtual_base"] = STRAT_VIRTUAL_BASE
         raw_risk = float(pos.get("risk_usd") or (INITIAL_POOL_EQUITY * RISK_PCT))
-        strat_risk = round(max(float(entry.get("equity") or base_eq) * RISK_PCT, 0.01), 4)
+        strat_risk = round(max(float(entry.get("equity") or base_eq) * INDIVIDUAL_RISK_PCT, 0.10), 4)
         scale = strat_risk / max(raw_risk, 1e-6)
         strat_pnl = round(float(pnl_usd) * scale, 2)
         strat_fee = round(float(fees_usd or 0.0) * scale, 2)
@@ -393,8 +408,7 @@ def sync_dashboard_states(libro_a_state):
                 changed = True
 
             if changed:
-                with open(path, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=2)
+                _atomic_write_json(path, data)
         except Exception as e:
             print(f"[WARN] Error syncing {path}: {e}")
 
@@ -695,25 +709,25 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                         })
                         closed_count += 1
             elif is_crypto and not df.empty:
-                # Crypto 24/7 SL/TP/EXIT check on live candle
-                hi, lo, cl = float(df["High"].iloc[-1]), float(df["Low"].iloc[-1]), float(df["Close"].iloc[-1])
+                # Crypto 24/7 SL/TP/EXIT check usando cotización L1 en vivo (evita falsos SL con High/Low previos de la vela)
+                cl = float(df["Close"].iloc[-1])
+                q_live = hl_get_l1_quote(asset, cl)
+                live_bid = float(q_live["bid"])
+                live_ask = float(q_live["ask"])
                 d_dir = pos["direction"]
                 sl_p, tp_p = pos["sl_price"], pos["tp_price"]
                 r_dist = max(abs(pos["entry_price"] - sl_p), 1e-8)
                 exit_px, reason = None, None
                 if d_dir == "BUY":
-                    if lo <= sl_p: exit_px, reason = sl_p, "CRYPTO_SL"
-                    elif hi >= tp_p: exit_px, reason = tp_p, "CRYPTO_TP"
-                    elif sig == "EXIT": exit_px, reason = cl, "SIGNAL_EXIT"
+                    if live_bid <= sl_p: exit_px, reason = live_bid, "CRYPTO_SL"
+                    elif live_bid >= tp_p: exit_px, reason = live_bid, "CRYPTO_TP"
+                    elif sig == "EXIT": exit_px, reason = live_bid, "SIGNAL_EXIT"
                 else:
-                    if hi >= sl_p: exit_px, reason = sl_p, "CRYPTO_SL"
-                    elif lo <= tp_p: exit_px, reason = tp_p, "CRYPTO_TP"
-                    elif sig == "EXIT": exit_px, reason = cl, "SIGNAL_EXIT"
+                    if live_ask >= sl_p: exit_px, reason = live_ask, "CRYPTO_SL"
+                    elif live_ask <= tp_p: exit_px, reason = live_ask, "CRYPTO_TP"
+                    elif sig == "EXIT": exit_px, reason = live_ask, "SIGNAL_EXIT"
                 if exit_px is not None:
                     mult = 1.0 if d_dir == "BUY" else -1.0
-                    if reason == "SIGNAL_EXIT":
-                        q_exit = hl_get_l1_quote(asset, cl)
-                        exit_px = q_exit["bid"] if d_dir == "BUY" else q_exit["ask"]
                     raw_r = mult * (exit_px - pos["entry_price"]) / r_dist
                     trade_risk = float(pos.get("risk_usd") or crypto_risk_usd)
                     qty = float(pos.get("lots") or (trade_risk / max(r_dist, 1e-6)))
@@ -721,6 +735,8 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                     hl_taker_fee = round(max(notional * 0.0007, trade_risk * 0.04), 2)
                     pnl_usd = (raw_r * trade_risk) - hl_taker_fee
                     _record_closed_trade(entry, exit_px, pnl_usd, reason, now_iso, fees_usd=hl_taker_fee)
+                    if sig_res.get("bar_ts"):
+                        entry["last_entry_bar_ts"] = f"{sig_res['bar_ts']}:{d_dir}"
                     last_ct = entry["closed_trades"][-1] if entry.get("closed_trades") else {}
                     strat_pnl = float(last_ct.get("pnl_usd", 0.0))
                     state["crypto_pool_equity"] = round(float(state.get("crypto_pool_equity", INITIAL_POOL_EQUITY)) + strat_pnl, 2)
@@ -756,8 +772,12 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                     closed_count += 1
                     print(f"  [CLOSED HL L1] {sid} ({asset}) | {reason} | PnL: ${pnl_usd:.2f} | Fee=${hl_taker_fee:.2f} (Riesgo=${trade_risk:.2f})")
 
-        # 3. Open new position if flat and signal is BUY or SELL
+        # 3. Open new position if flat and signal is BUY or SELL (max 1 entry per closed bar across ALL venues)
+        bar_ts = sig_res.get("bar_ts")
+        sig_bar_key = f"{bar_ts}:{sig}" if bar_ts else None
         if entry["open_position"] is None and sig in ("BUY", "SELL") and "price" in sig_res:
+            if sig_bar_key and sig_bar_key == entry.get("last_entry_bar_ts"):
+                continue
             px = sig_res["price"]
             sl_dist = sig_res["sl_dist"]
             tp_dist = sig_res["tp_dist"]
@@ -805,6 +825,7 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                             "ticket": tkt,
                             "reason": sig_res["reason"],
                         }
+                        entry["last_entry_bar_ts"] = sig_bar_key
                         opened_count += 1
                         print(f"  [OPEN MT5] {sid} (magic={magic}) -> {sig} {lots} {mt5_sym} @ {px:.4f} | SL={sl_p} TP={tp_p} | Risk=${tradfi_risk_usd:.2f} | Ticket={tkt}")
                     else:
@@ -884,13 +905,12 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                     "ticket": hl_order_id,
                     "reason": sig_res["reason"],
                 }
+                entry["last_entry_bar_ts"] = sig_bar_key
                 opened_count += 1
                 print(f"  [OPEN HL L1] {sid} (magic={magic}) -> {sig} {qty} {quote['coin']}-PERP @ {exec_px:.4f} (spread={quote['spread_bps']}bps) | SL={sl_p:.4f} TP={tp_p:.4f} | ID={hl_order_id}")
 
     if sync_disk or opened_count > 0 or closed_count > 0:
-        os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
-        with open(STATE_PATH, "w", encoding="utf-8") as f:
-            json.dump(state, f, indent=2)
+        _atomic_write_json(STATE_PATH, state)
 
         sync_dashboard_states(state)
         try:
@@ -912,8 +932,7 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                 acc_data["address"] = tn_state["address"]
                 acc_data["exchange"] = "hyperliquid_testnet_live"
                 acc_data["updated_at"] = now_iso
-                with open(acc_path, "w", encoding="utf-8") as f:
-                    json.dump(acc_data, f, indent=2)
+                _atomic_write_json(acc_path, acc_data)
         except Exception as e:
             print(f"[WARN] HL Testnet state sync: {e}")
         try:

@@ -199,8 +199,16 @@ def load_state() -> dict:
 
 def save_state(state: dict):
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-    with open(STATE_FILE, 'w', encoding='utf-8') as f:
-        json.dump(state, f, indent=2, ensure_ascii=False)
+    import tempfile
+    fd, tmp_path = tempfile.mkstemp(prefix=".pft_state_", suffix=".tmp", dir=os.path.dirname(STATE_FILE))
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(state, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, STATE_FILE)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
 
 
 def calculate_dynamic_lots(cfg: dict, balance: float, entry_p: float, sl_p: float) -> float:
@@ -346,6 +354,32 @@ def sync_broker_state(state: dict) -> dict:
 
 
 def run_cycle():
+    lock_fd = None
+    try:
+        import fcntl
+        lock_fd = open('/tmp/algrok_pft_daemon.lock', 'w')
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except ImportError:
+        pass
+    except BlockingIOError:
+        print("  [LOCK] Ya hay otra instancia de prop_firm_forward_test_daemon ejecutándose. Saltando ciclo.")
+        if lock_fd:
+            lock_fd.close()
+        return load_state()
+
+    try:
+        return _run_cycle_locked()
+    finally:
+        if lock_fd is not None:
+            try:
+                import fcntl
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except Exception:
+                pass
+            lock_fd.close()
+
+
+def _run_cycle_locked():
     state = load_state()
     now_str = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
     print(f"\n[{now_str}] Ciclo Multiactivo TradFi: Capital Propio (% Compuesto) & Prop Firms...")
@@ -901,6 +935,13 @@ def update_obsidian_journal(state: dict, market_snapshot: dict):
 
     table_text = "\n".join(rows) if rows else "*Sin posiciones abiertas en este momento. Sistema en monitorizacion activa.*"
 
+    portfolio_rows = []
+    for item in PORTFOLIO_CONFIG.values():
+        portfolio_rows.append(
+            f"| **{item['desk_mode']}** | **`{item['strategy_id']}`** | **{item['risk_pct']*100:.2f}%** | {item['timeframe']} | `{item['broker_symbol']}` | Interés Compuesto Dinámico |"
+        )
+    portfolio_table = "\n".join(portfolio_rows) if portfolio_rows else "| *Sin titulares TradFi* | `-` | `-` | `-` | `-` | Esperando aprobación en Vault |"
+
     content = rf"""---
 title: "Bitacora Oficial · Capital Propio & Fondeo TradFi (Interes Compuesto MT5)"
 date: "{today}"
@@ -932,9 +973,7 @@ tags:
 
 | Rama / Activo | Estrategia Oficial | Riesgo % | TF | Broker Ticker | Modo Sizing |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Capital Propio (Indices)** | **`CAP-SPX-006`** | **1.50%** | 4h | `US500` | Interes Compuesto Dinamico |
-| **Capital Propio (Indices)** | **`CAP-NDX-005`** | **1.50%** | 2h | `USTEC` | Interes Compuesto Dinamico |
-| **Fondeo (Forex)** | **`PROP-FX-EUR-001`** | **1.00%** | 1h | `EURUSD` | Proteccion EOD Drawdown |
+{portfolio_table}
 
 | Metrica de Cuenta | Valor en Vivo | Observaciones |
 | :--- | :---: | :---: |

@@ -20,7 +20,14 @@ class MT5Client:
     def is_healthy(self) -> bool:
         try:
             r = requests.get(f"{self.base_url}/health", timeout=self.timeout)
-            return r.status_code == 200 and r.json().get("status") == "ok"
+            if r.status_code == 200 and r.json().get("status") == "ok":
+                return True
+            r2 = requests.get(f"{self.base_url}/accounts_summary", timeout=self.timeout)
+            if r2.status_code == 200 and isinstance(r2.json(), dict) and any(
+                isinstance(v, dict) and v.get("login") for v in r2.json().values()
+            ):
+                return True
+            return False
         except Exception as e:
             logger.error(f"Health check failed: {e}")
             return False
