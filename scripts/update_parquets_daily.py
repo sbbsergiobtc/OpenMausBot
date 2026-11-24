@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""
+Actualizador Diario Automático de Parquets (TradFi + Crypto) · AlgrokQuant
+Mantiene actualizados hasta la última vela cerrada:
+  1. /root/AlgrokQuant/data/parquet_cache/{SYM}_{1h,2h,4h,1D}_2016_2026.parquet
+  2. /root/traiding-hub/data/parquet/{SYM}/5m/year=2026/
+  3. /root/AlgrokQuant/data/parquet_cache/BTC_USDT_{1h,4h}_2021_2026.parquet
+"""
+import os
+import tempfile
+import time
+from pathlib import Path
+
+import pandas as pd
+import requests
+import yfinance as yf
+
+BASE_DIR = Path("/root/AlgrokQuant")
+PARQUET_CACHE = BASE_DIR / "data" / "parquet_cache"
+HUB_5M_DIR = Path("/root/traiding-hub/data/parquet")
+
+TRADFI_MAP = {
+    "NDX": "^NDX",
+    "SPX": "^GSPC",
+    "EUR_USD": "EURUSD=X",
+    "USD_JPY": "USDJPY=X",
+}
+
+
+def _atomic_to_parquet(df: pd.DataFrame, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".parquet", dir=str(target.parent))
+    os.close(fd)
+    try:
+        df.to_parquet(tmp_path)
+        os.replace(tmp_path, str(target))
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+
+
+def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame()
+    df = df.copy()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    df.columns = [str(c).lower() for c in df.columns]
+    cols = [c for c in ("open", "high", "low", "close", "volume") if c in df.columns]
+    df = df[cols].copy()
+    if "volume" not in df.columns:
+        df["volume"] = 0.0
+    if not isinstance(df.index, pd.DatetimeIndex):
+        df.index = pd.to_datetime(df.index, utc=True)
+    elif df.index.tz is None:
+        df.index = df.index.tz_localize("UTC")
+    else:
+        df.index = df.index.tz_convert("UTC")
+    df = df.dropna(subset=["open", "high", "low", "close"]).sort_index()
+    df = df[~df.index.duplicated(keep="last")]
+    return df
+
+
+def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
+    return (
+        df.resample(rule)
+        .agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
+        .dropna(subset=["open", "high", "low", "close"])
+    )
+
+
+def update_tradfi_1h_cache(sym: str, yf_ticker: str) -> None:
+    p1h = PARQUET_CACHE / f"{sym}_1h_2016_2026.parquet"
+    if not p1h.exists():
+        return
+    old_df = _normalize_ohlcv(pd.read_parquet(p1h))
+    start_str = (old_df.index.max() - pd.Timedelta(days=5)).strftime("%Y-%m-%d")
+    new_raw = yf.download(yf_ticker, start=start_str, interval="1h", progress=False)
+    new_df = _normalize_ohlcv(new_raw)
+    if new_df.empty:
+        print(f"  [WARN] {sym} 1h yfinance vacío")
+        return
+
+    merged = pd.concat([old_df, new_df]).sort_index()
+    merged = merged[~merged.index.duplicated(keep="last")]
+    _atomic_to_parquet(merged, p1h)
+
+    for tf, rule in [("2h", "2h"), ("4h", "4h"), ("1D", "1D")]:
+        ptf = PARQUET_CACHE / f"{sym}_{tf}_2016_2026.parquet"
+        if ptf.exists():
+            res = _resample_ohlcv(merged, rule)
+            _atomic_to_parquet(res, ptf)
+
+    print(f"  [OK] {sym} cache 1h..1D: {len(old_df)} -> {len(merged)} barras (max={merged.index.max()})")
+
+
+def update_tradfi_5m_hub(sym: str, yf_ticker: str) -> None:
+    yr_dir = HUB_5M_DIR / sym / "5m" / "year=2026"
+    if not yr_dir.exists():
+        return
+    cur_df = pd.read_parquet(yr_dir)
+    if "timestamp" in cur_df.columns:
+        max_ms = int(cur_df["timestamp"].max())
+        last_dt = pd.to_datetime(max_ms, unit="ms", utc=True)
+    else:
+        last_dt = pd.Timestamp("2026-10-09", tz="UTC")
+
+    start_dt = max(last_dt - pd.Timedelta(days=3), pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=58))
+    new_raw = yf.download(yf_ticker, start=start_dt.strftime("%Y-%m-%d"), interval="5m", progress=False)
+    new_df = _normalize_ohlcv(new_raw)
+    if new_df.empty:
+        print(f"  [WARN] {sym} 5m yfinance vacío")
+        return
+
+    new_df = new_df[new_df.index > last_dt]
+    if new_df.empty:
+        print(f"  [SKIP] {sym} 5m ya al día (max={last_dt})")
+        return
+
+    # Save incremental bars inside month=XX partitions matching Hive layout
+    new_df = new_df.copy()
+    ts_ms = (new_df.index.asi8 // 1_000_000).astype("int64")
+    out_df = pd.DataFrame({
+        "timestamp": ts_ms,
+        "open": new_df["open"].astype("float64").values,
+        "high": new_df["high"].astype("float64").values,
+        "low": new_df["low"].astype("float64").values,
+        "close": new_df["close"].astype("float64").values,
+        "volume": new_df["volume"].astype("float64").values,
+    })
+    out_df["_month"] = new_df.index.month.values
+    added = 0
+    for m_val, grp in out_df.groupby("_month"):
+        mdir = yr_dir / f"month={int(m_val)}"
+        mdir.mkdir(parents=True, exist_ok=True)
+        inc_path = mdir / "live_incremental.parquet"
+        grp_clean = grp.drop(columns=["_month"]).reset_index(drop=True)
+        if inc_path.exists():
+            prev = pd.read_parquet(inc_path)
+            grp_clean = pd.concat([prev, grp_clean], ignore_index=True)
+            grp_clean = grp_clean.drop_duplicates(subset=["timestamp"], keep="last").sort_values("timestamp").reset_index(drop=True)
+        _atomic_to_parquet(grp_clean, inc_path)
+        added += len(grp)
+
+    print(f"  [OK] {sym} 5m hub: +{added} velas nuevas (max={new_df.index.max()})")
+
+
+def update_btc_crypto_cache() -> None:
+    p1h = PARQUET_CACHE / "BTC_USDT_1h_2021_2026.parquet"
+    if not p1h.exists():
+        return
+    old_df = _normalize_ohlcv(pd.read_parquet(p1h))
+    start_ms = int((old_df.index.max() - pd.Timedelta(hours=24)).timestamp() * 1000)
+    end_ms = int(time.time() * 1000)
+    rows = []
+    cur = start_ms
+    while cur < end_ms:
+        r = requests.get(
+            "https://api.binance.com/api/v3/klines",
+            params={"symbol": "BTCUSDT", "interval": "1h", "startTime": cur, "limit": 1000},
+            timeout=10,
+        )
+        if r.status_code != 200:
+            break
+        batch = r.json()
+        if not batch:
+            break
+        for b in batch:
+            rows.append({
+                "ts": int(b[0]),
+                "open": float(b[1]),
+                "high": float(b[2]),
+                "low": float(b[3]),
+                "close": float(b[4]),
+                "volume": float(b[5]),
+            })
+        cur = int(batch[-1][0]) + 3600_000
+        if len(batch) < 1000:
+            break
+    if not rows:
+        print("  [WARN] BTC_USDT Binance sin velas nuevas")
+        return
+    new_df = pd.DataFrame(rows)
+    new_df.index = pd.to_datetime(new_df.pop("ts"), unit="ms", utc=True)
+    new_df = _normalize_ohlcv(new_df)
+    merged = pd.concat([old_df, new_df]).sort_index()
+    merged = merged[~merged.index.duplicated(keep="last")]
+    _atomic_to_parquet(merged, p1h)
+
+    p4h = PARQUET_CACHE / "BTC_USDT_4h_2021_2026.parquet"
+    if p4h.exists():
+        _atomic_to_parquet(_resample_ohlcv(merged, "4h"), p4h)
+    print(f"  [OK] BTC_USDT cache 1h/4h: {len(old_df)} -> {len(merged)} barras (max={merged.index.max()})")
+
+
+def main():
+    print(f"=== ACTUALIZACIÓN DIARIA DE PARQUETS ({time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}) ===")
+    for sym, ticker in TRADFI_MAP.items():
+        try:
+            update_tradfi_1h_cache(sym, ticker)
+            update_tradfi_5m_hub(sym, ticker)
+        except Exception as e:
+            print(f"  [ERR] {sym}: {e}")
+    try:
+        update_btc_crypto_cache()
+    except Exception as e:
+        print(f"  [ERR] BTC_USDT: {e}")
+    print("=== FIN ACTUALIZACIÓN PARQUETS ===")
+
+
+if __name__ == "__main__":
+    main()
