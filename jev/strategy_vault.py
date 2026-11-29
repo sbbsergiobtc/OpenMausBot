@@ -142,7 +142,7 @@ def deposit_candidate(
         "param1": candidate.get("param1"),
         "param2": candidate.get("param2"),
         "trigger_threshold": candidate.get("trigger_threshold")
-    })
+    }, sort_keys=True)
 
     meta_json = json.dumps({
         "audit": audit,
@@ -152,6 +152,18 @@ def deposit_candidate(
 
     conn = get_db_connection(db_path)
     cur = conn.cursor()
+
+    fam_val = candidate.get("family") or candidate.get("macro_anchor", "")
+    existing = cur.execute(
+        "SELECT strategy_id, status FROM strategies WHERE desk_mode=? AND asset=? AND timeframe=? AND COALESCE(family, '')=? AND params=? LIMIT 1",
+        (mode, asset, tf, fam_val, params_json),
+    ).fetchone()
+    if existing and existing[0] != cid:
+        cid = existing[0]
+        candidate["candidate_id"] = cid
+        candidate["strategy_id"] = cid
+        if existing[1] == "ACTIVE_STARTER":
+            status = "ACTIVE_STARTER"
 
     cur.execute("""
     INSERT INTO strategies (
