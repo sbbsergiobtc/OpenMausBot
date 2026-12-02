@@ -409,7 +409,7 @@ tags:
 
 ## 2. Posiciones Vivas y Ordenes de Mercado
 
-| Rama | Activo / Estrategia | Fecha Apertura | Lotaje Dinamico | Riesgo \$ | Entrada | Stop Loss | Actual | Ticket MT5 |
+| Rama | Activo / Estrategia | Fecha Apertura | Lotaje Dinamico | Riesgo \\$ | Entrada | Stop Loss | Actual | Ticket MT5 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 {table_text}
 
