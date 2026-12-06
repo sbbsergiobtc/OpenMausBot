@@ -9,6 +9,8 @@ import re
 import hmac
 import hashlib
 import base64
+import secrets
+import tempfile
 import time
 import json
 import yaml
@@ -111,6 +113,107 @@ def _get_auth_config():
     return user, pw_hash, sec
 
 
+def _account_settings_path() -> Path:
+    return BASE_DIR / "data/account_settings.json"
+
+
+def _default_account_settings() -> Dict[str, Any]:
+    return {
+        "email": "",
+        "display_name": "Sergio",
+        "timezone": "Europe/Madrid",
+        "session_ttl_days": 7,
+        "notify_telegram": True,
+        "risk_alert_eod_dd_pct": 3.5,
+        "default_desk_mode": "CAPITAL_PROPIO",
+        "last_password_change_utc": None,
+        "updated_at_utc": None,
+    }
+
+
+def _load_account_settings() -> Dict[str, Any]:
+    from jev.json_io import safe_read_json
+    defaults = _default_account_settings()
+    stored = safe_read_json(_account_settings_path(), default={})
+    if isinstance(stored, dict):
+        for k, v in stored.items():
+            if k in defaults:
+                defaults[k] = v
+    return defaults
+
+
+def _save_account_settings(data: Dict[str, Any]) -> None:
+    from jev.json_io import atomic_write_json
+    p = _account_settings_path()
+    atomic_write_json(p, data, indent=2, ensure_ascii=False)
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+
+
+def _upsert_env_keys(updates: Dict[str, str]) -> None:
+    env_file = BASE_DIR / ".env"
+    env_file.parent.mkdir(parents=True, exist_ok=True)
+    lines: List[str] = []
+    if env_file.exists():
+        lines = env_file.read_text(encoding="utf-8").splitlines()
+
+    seen = set()
+    new_lines: List[str] = []
+    for line in lines:
+        s = line.strip()
+        if s and not s.startswith("#") and "=" in s:
+            k, _ = s.split("=", 1)
+            k_clean = k.strip()
+            if k_clean in updates:
+                new_lines.append(f"{k_clean}={updates[k_clean]}")
+                seen.add(k_clean)
+                continue
+        new_lines.append(line)
+
+    for k, v in updates.items():
+        if k not in seen:
+            new_lines.append(f"{k}={v}")
+
+    fd, tmp_p = tempfile.mkstemp(prefix=".tmp_", suffix=".env", dir=str(env_file.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("\n".join(new_lines) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp_p, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_p, str(env_file))
+    except Exception:
+        if os.path.exists(tmp_p):
+            try:
+                os.remove(tmp_p)
+            except OSError:
+                pass
+        raise
+
+    for k, v in updates.items():
+        os.environ[k] = v
+
+
+def _hash_password(plain: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", plain.encode("utf-8"), bytes.fromhex(salt), 200000).hex()
+    return f"pbkdf2_sha256$200000${salt}${dk}"
+
+
+def _get_session_ttl_sec() -> int:
+    try:
+        days = int(_load_account_settings().get("session_ttl_days") or 7)
+    except Exception:
+        days = 7
+    days = max(1, min(30, days))
+    return days * 86400
+
+
 def _verify_password(plain: str) -> bool:
     _, stored, _ = _get_auth_config()
     if not plain or not stored or not stored.startswith("pbkdf2_sha256$"):
@@ -132,7 +235,7 @@ def _make_session_token(username: str) -> str:
     _, _, secret = _get_auth_config()
     if not secret:
         return ""
-    exp = int(time.time()) + _SESSION_TTL_SEC
+    exp = int(time.time()) + _get_session_ttl_sec()
     u_b64 = base64.urlsafe_b64encode(username.encode("utf-8")).decode("ascii")
     payload = f"{u_b64}.{exp}"
     sig = hmac.new(secret.encode("utf-8"), payload.encode("ascii"), hashlib.sha256).hexdigest()
@@ -191,38 +294,110 @@ def _record_auth_failure(client_ip: str, now_t: float) -> bool:
 
 _LOGIN_PAGE_HTML = (
     '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8" />'
-    '<meta name="viewport" content="width=device-width, initial-scale=1" />'
-    '<title>AlgrokQuant &middot; Acceso Seguro</title><style>'
-    'body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b0f17;color:#e5e7eb;display:flex;align-items:center;justify-content:center;min-height:100vh;}'
-    '.card{width:100%;max-width:380px;background:#111827;border:1px solid #1f2937;border-radius:12px;padding:28px;box-shadow:0 20px 45px rgba(0,0,0,.55);}'
-    'h1{margin:0 0 6px;font-size:20px;font-weight:700;color:#f9fafb;}'
-    'p.sub{margin:0 0 20px;font-size:13px;color:#9ca3af;}'
-    'label{display:block;font-size:12px;color:#9ca3af;margin-bottom:6px;margin-top:14px;}'
-    'input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #374151;background:#0b0f17;color:#f9fafb;font-size:14px;outline:none;}'
-    'input:focus{border-color:#10b981;}'
-    'button{margin-top:20px;width:100%;padding:11px;border:none;border-radius:8px;background:#10b981;color:#052e16;font-weight:700;font-size:14px;cursor:pointer;}'
-    'button:hover{background:#34d399;}'
-    '.err{margin-top:14px;padding:10px 12px;border-radius:8px;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.35);color:#fca5a5;font-size:13px;}'
-    '</style></head><body><div class="card">'
-    '<h1>AlgrokQuant Terminal</h1>'
-    '<p class="sub">Autenticaci&oacute;n requerida para acceder al panel</p>'
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />'
+    '<title>ALGROK QUANT &middot; Acceso Institucional</title>'
+    '<script>(function(){try{if(localStorage.getItem("algrok_theme_v1")==="dark"){document.documentElement.setAttribute("data-theme","dark");}}catch(e){}})();</script>'
+    '<link rel="preconnect" href="https://fonts.googleapis.com" />'
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />'
+    '<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />'
+    '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />'
+    '<style>'
+    ':root{--canvas:#F5F5F7;--sidebar:#EFECE6;--surface:#FDFDFB;--card:#FFFFFF;--border:#E6E2D8;--ink:#181A20;--ink-sec:#6E6D68;--ink-muted:#9E9C94;--brand:#3C45A5;--brand-hover:#31398D;--pill-bg:#FFFFFF;--input-bg:#FFFFFF;--ok-bg:#ECFDF5;--ok-bd:#A7F3D0;--ok-tx:#065F46;--err-bg:#FEF2F2;--err-bd:#FECACA;--err-tx:#B91C1C;--shadow:0 20px 50px rgba(24,26,32,.09);}'
+    'html[data-theme="dark"]{--canvas:#0B0E14;--sidebar:#151B29;--surface:#111622;--card:#192132;--border:#283349;--ink:#F1F5F9;--ink-sec:#94A3B8;--ink-muted:#64748B;--brand:#6366F1;--brand-hover:#818CF8;--pill-bg:#192132;--input-bg:#0F1522;--ok-bg:rgba(16,185,129,.12);--ok-bd:rgba(16,185,129,.35);--ok-tx:#6EE7B7;--err-bg:rgba(239,68,68,.14);--err-bd:rgba(239,68,68,.38);--err-tx:#FCA5A5;--shadow:0 24px 60px rgba(0,0,0,.55);}'
+    '*{box-sizing:border-box;}'
+    'body{margin:0;min-height:100vh;padding:20px;background:var(--canvas);color:var(--ink);font-family:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;-webkit-font-smoothing:antialiased;}'
+    '.shell{width:100%;max-width:920px;border-radius:24px;border:1px solid var(--border);background:var(--surface);box-shadow:var(--shadow);overflow:hidden;display:grid;grid-template-columns:1fr;}'
+    '@media(min-width:860px){.shell{grid-template-columns:320px minmax(0,1fr);min-height:540px;}}'
+    '.side{background:var(--sidebar);padding:28px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;justify-content:space-between;gap:24px;}'
+    '@media(min-width:860px){.side{border-bottom:none;border-right:1px solid var(--border);padding:32px 28px;}}'
+    '.brand{display:flex;align-items:center;gap:14px;}'
+    '.brand-icon{width:42px;height:42px;border-radius:12px;background:var(--card);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;color:var(--brand);font-size:17px;box-shadow:0 1px 3px rgba(0,0,0,.06);flex-shrink:0;}'
+    '.overline{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-sec);}'
+    '.title{margin:2px 0 0;font-size:20px;font-weight:700;letter-spacing:-.02em;color:var(--ink);}'
+    '.title span{color:var(--brand);}'
+    '.badge-list{display:flex;flex-direction:column;gap:10px;margin-top:20px;}'
+    '.sec-pill{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--pill-bg);border:1px solid var(--border);font-size:12px;font-weight:600;color:var(--ink);}'
+    '.sec-pill i{color:var(--brand);width:14px;text-align:center;}'
+    '.side-foot{font-size:11px;color:var(--ink-sec);line-height:1.5;font-family:"JetBrains Mono",monospace;}'
+    '.main{padding:28px;display:flex;flex-direction:column;justify-content:space-between;background:var(--surface);}'
+    '@media(min-width:860px){.main{padding:36px 44px;}}'
+    '.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px;}'
+    '.theme-btn{width:36px;height:36px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--ink);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s;}'
+    '.theme-btn:hover{background:var(--sidebar);}'
+    '.form-wrap{max-width:420px;width:100%;margin:auto 0;}'
+    'h2.form-h{margin:4px 0 6px;font-size:22px;font-weight:700;letter-spacing:-.02em;}'
+    'p.form-sub{margin:0 0 22px;font-size:13px;color:var(--ink-sec);line-height:1.45;}'
+    '.field{margin-bottom:16px;}'
+    '.field label{display:block;font-size:12px;font-weight:600;color:var(--ink-sec);margin-bottom:6px;}'
+    '.inp-box{position:relative;display:flex;align-items:center;}'
+    '.inp-box i.lead{position:absolute;left:13px;color:var(--ink-muted);font-size:13px;pointer-events:none;}'
+    '.inp{width:100%;padding:11px 14px 11px 38px;border-radius:11px;border:1px solid var(--border);background:var(--input-bg);color:var(--ink);font-size:14px;font-family:inherit;outline:none;transition:border-color .15s,box-shadow .15s;}'
+    '.inp:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(60,69,165,.14);}'
+    '.eye-btn{position:absolute;right:10px;background:none;border:none;color:var(--ink-muted);cursor:pointer;padding:6px;font-size:13px;}'
+    '.eye-btn:hover{color:var(--ink);}'
+    '.submit-btn{margin-top:8px;width:100%;padding:12px 18px;border-radius:11px;border:none;background:var(--brand);color:#FFFFFF;font-weight:700;font-size:14px;font-family:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 8px 20px rgba(60,69,165,.22);transition:background .15s,transform .1s;}'
+    '.submit-btn:hover{background:var(--brand-hover);}'
+    '.submit-btn:active{transform:scale(.99);}'
+    '.alert{margin-bottom:16px;padding:11px 14px;border-radius:12px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:9px;}'
+    '.alert-err{background:var(--err-bg);border:1px solid var(--err-bd);color:var(--err-tx);}'
+    '.alert-ok{background:var(--ok-bg);border:1px solid var(--ok-bd);color:var(--ok-tx);}'
+    '.main-foot{margin-top:26px;padding-top:16px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--ink-muted);}'
+    '</style></head><body>'
+    '<div class="shell">'
+    '<aside class="side">'
+    '<div>'
+    '<div class="brand">'
+    '<div class="brand-icon"><i class="fa-solid fa-chart-line"></i></div>'
+    '<div><div class="overline">MESA INSTITUCIONAL</div><h1 class="title">ALGROK <span>QUANT</span></h1></div>'
+    '</div>'
+    '<div class="badge-list">'
+    '<div class="sec-pill"><i class="fa-solid fa-key"></i><span>PBKDF2-SHA256 &middot; 200.000 iter</span></div>'
+    '<div class="sec-pill"><i class="fa-solid fa-shield-halved"></i><span>Sesi&oacute;n HMAC HttpOnly</span></div>'
+    '<div class="sec-pill"><i class="fa-solid fa-lock"></i><span>Bloqueo anti-fuerza bruta</span></div>'
+    '<div class="sec-pill"><i class="fa-solid fa-scale-balanced"></i><span>Gobernanza EOD Drawdown</span></div>'
+    '</div>'
+    '</div>'
+    '<div class="side-foot">AlgrokQuant Terminal v2.0<br />Acceso exclusivo autorizado</div>'
+    '</aside>'
+    '<main class="main">'
+    '<div class="topbar">'
+    '<span class="overline">AUTENTICACI&Oacute;N SEGURA</span>'
+    '<button type="button" class="theme-btn" id="login-theme-btn" onclick="toggleLoginTheme()" title="Cambiar tema"><i id="login-theme-icon" class="fa-solid fa-moon"></i></button>'
+    '</div>'
+    '<div class="form-wrap">'
+    '<h2 class="form-h">Iniciar sesi&oacute;n</h2>'
+    '<p class="form-sub">Introduce tus credenciales para acceder al Cockpit Cuantitativo, Forward Tests y Reglas de Riesgo.</p>'
     '__ERR_BLOCK__'
     '<form method="post" action="/login">'
-    '<label for="username">Usuario</label>'
-    '<input id="username" name="username" type="text" autocomplete="username" required autofocus />'
-    '<label for="password">Contrase&ntilde;a</label>'
-    '<input id="password" name="password" type="password" autocomplete="current-password" required />'
-    '<button type="submit">Entrar</button>'
-    '</form></div></body></html>'
+    '<div class="field"><label for="username">Usuario</label>'
+    '<div class="inp-box"><i class="fa-regular fa-user lead"></i>'
+    '<input class="inp" id="username" name="username" type="text" autocomplete="username" placeholder="sergio" required autofocus /></div></div>'
+    '<div class="field"><label for="password">Contrase&ntilde;a</label>'
+    '<div class="inp-box"><i class="fa-solid fa-lock lead"></i>'
+    '<input class="inp" style="padding-right:38px" id="password" name="password" type="password" autocomplete="current-password" required />'
+    '<button type="button" class="eye-btn" onclick="togglePw()" title="Mostrar u ocultar contrase&ntilde;a"><i id="pw-eye-ic" class="fa-regular fa-eye"></i></button></div></div>'
+    '<button class="submit-btn" type="submit"><i class="fa-solid fa-arrow-right-to-bracket"></i><span>Acceder al Terminal</span></button>'
+    '</form>'
+    '</div>'
+    '<div class="main-foot"><span>OpenMausBot Fleet &middot; VPS 169.58.230.132</span><span>Swagger / Docs desactivados</span></div>'
+    '</main></div>'
+    '<script>'
+    'function syncLoginThemeUI(){var d=document.documentElement.getAttribute("data-theme")==="dark";var ic=document.getElementById("login-theme-icon");if(ic){ic.className=d?"fa-solid fa-sun text-amber-400":"fa-solid fa-moon";}}'
+    'function toggleLoginTheme(){var d=document.documentElement.getAttribute("data-theme")==="dark";var n=d?"light":"dark";if(n==="dark"){document.documentElement.setAttribute("data-theme","dark");}else{document.documentElement.removeAttribute("data-theme");}try{localStorage.setItem("algrok_theme_v1",n);}catch(e){}syncLoginThemeUI();}'
+    'function togglePw(){var p=document.getElementById("password");var ic=document.getElementById("pw-eye-ic");if(!p)return;if(p.type==="password"){p.type="text";if(ic)ic.className="fa-regular fa-eye-slash";}else{p.type="password";if(ic)ic.className="fa-regular fa-eye";}}'
+    'syncLoginThemeUI();'
+    '</script></body></html>'
 )
 
 
 @app.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request, err: Optional[str] = None, locked: Optional[str] = None):
+async def login_page(request: Request, err: Optional[str] = None, locked: Optional[str] = None, logged_out: Optional[str] = None):
     if locked:
-        err_html = '<div class="err">Demasiados intentos fallidos. IP bloqueada temporalmente (15 min).</div>'
+        err_html = '<div class="alert alert-err"><i class="fa-solid fa-ban"></i><span>Demasiados intentos fallidos. IP bloqueada temporalmente (15 min).</span></div>'
     elif err:
-        err_html = '<div class="err">Credenciales incorrectas.</div>'
+        err_html = '<div class="alert alert-err"><i class="fa-solid fa-triangle-exclamation"></i><span>Usuario o contrase&ntilde;a incorrectos.</span></div>'
+    elif logged_out:
+        err_html = '<div class="alert alert-ok"><i class="fa-solid fa-circle-check"></i><span>Sesi&oacute;n cerrada correctamente.</span></div>'
     else:
         err_html = ''
     return HTMLResponse(_LOGIN_PAGE_HTML.replace("__ERR_BLOCK__", err_html), headers={"Cache-Control": "no-store"})
@@ -257,11 +432,12 @@ async def login_submit(request: Request):
         tok = _make_session_token(username)
         if not tok:
             return JSONResponse({"detail": "Dashboard session secret missing"}, status_code=503)
+        ttl_sec = _get_session_ttl_sec()
         resp = JSONResponse({"ok": True, "user": username}) if is_json else RedirectResponse(url="/", status_code=302)
         resp.set_cookie(
             key=_SESSION_COOKIE_NAME,
             value=tok,
-            max_age=_SESSION_TTL_SEC,
+            max_age=ttl_sec,
             httponly=True,
             samesite="lax",
             path="/",
@@ -279,9 +455,197 @@ async def login_submit(request: Request):
 
 @app.get("/logout")
 async def logout_route():
-    resp = RedirectResponse(url="/login", status_code=302)
+    resp = RedirectResponse(url="/login?logged_out=1", status_code=302)
     resp.delete_cookie(key=_SESSION_COOKIE_NAME, path="/")
     return resp
+
+
+@app.get("/api/account/settings")
+async def get_account_settings():
+    username, _, _ = _get_auth_config()
+    settings = _load_account_settings()
+    now_t = time.time()
+    active_bans = sum(1 for exp in _IP_BANNED_UNTIL.values() if exp > now_t)
+    return {
+        "username": username,
+        "email": settings.get("email", ""),
+        "display_name": settings.get("display_name", username),
+        "timezone": settings.get("timezone", "Europe/Madrid"),
+        "session_ttl_days": int(settings.get("session_ttl_days") or 7),
+        "notify_telegram": bool(settings.get("notify_telegram", True)),
+        "risk_alert_eod_dd_pct": float(settings.get("risk_alert_eod_dd_pct") or 3.5),
+        "default_desk_mode": settings.get("default_desk_mode", "CAPITAL_PROPIO"),
+        "last_password_change_utc": settings.get("last_password_change_utc"),
+        "updated_at_utc": settings.get("updated_at_utc"),
+        "security": {
+            "auth_method": "PBKDF2-SHA256 (200k)",
+            "session_cookie": _SESSION_COOKIE_NAME,
+            "docs_disabled": True,
+            "rate_limit_rpm": _RATE_MAX_REQ,
+            "brute_force_max_fails": _AUTH_FAIL_MAX,
+            "active_ip_bans": active_bans,
+        },
+    }
+
+
+@app.post("/api/account/profile")
+async def update_account_profile(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="JSON inválido")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Payload inválido")
+
+    cur_user, _, _ = _get_auth_config()
+    settings = _load_account_settings()
+    new_user = cur_user
+
+    if "username" in body and body["username"] is not None:
+        u = str(body["username"]).strip()
+        if not re.match(r"^[A-Za-z0-9._-]{3,32}$", u):
+            raise HTTPException(status_code=400, detail="Usuario inválido (3-32 caracteres alfanuméricos, '.', '_' o '-')")
+        new_user = u
+
+    if "email" in body and body["email"] is not None:
+        em = str(body["email"]).strip()
+        if em and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", em):
+            raise HTTPException(status_code=400, detail="Email con formato inválido")
+        settings["email"] = em
+
+    if "display_name" in body and body["display_name"] is not None:
+        dn = str(body["display_name"]).strip()[:60]
+        if dn:
+            settings["display_name"] = dn
+
+    if "timezone" in body and body["timezone"] is not None:
+        tz = str(body["timezone"]).strip()[:50]
+        if tz:
+            settings["timezone"] = tz
+
+    if "session_ttl_days" in body and body["session_ttl_days"] is not None:
+        try:
+            ttl_days = int(body["session_ttl_days"])
+        except Exception:
+            raise HTTPException(status_code=400, detail="session_ttl_days debe ser entero")
+        if ttl_days < 1 or ttl_days > 30:
+            raise HTTPException(status_code=400, detail="session_ttl_days debe estar entre 1 y 30 días")
+        settings["session_ttl_days"] = ttl_days
+
+    if "notify_telegram" in body:
+        settings["notify_telegram"] = bool(body["notify_telegram"])
+
+    if "risk_alert_eod_dd_pct" in body and body["risk_alert_eod_dd_pct"] is not None:
+        try:
+            dd_pct = float(body["risk_alert_eod_dd_pct"])
+        except Exception:
+            raise HTTPException(status_code=400, detail="Umbral EOD DD inválido")
+        if dd_pct < 0.5 or dd_pct > 20.0:
+            raise HTTPException(status_code=400, detail="Umbral EOD DD debe estar entre 0.5% y 20.0%")
+        settings["risk_alert_eod_dd_pct"] = round(dd_pct, 2)
+
+    if "default_desk_mode" in body and body["default_desk_mode"] is not None:
+        dm = str(body["default_desk_mode"]).strip().upper()
+        if dm not in ("CAPITAL_PROPIO", "PROP_FIRM"):
+            raise HTTPException(status_code=400, detail="Mesa por defecto inválida")
+        settings["default_desk_mode"] = dm
+
+    settings["updated_at_utc"] = datetime.now(timezone.utc).isoformat()
+    _save_account_settings(settings)
+
+    username_changed = (new_user != cur_user)
+    if username_changed:
+        _upsert_env_keys({"DASHBOARD_AUTH_USER": new_user})
+
+    resp = JSONResponse({"ok": True, "username": new_user, **settings})
+    if username_changed or "session_ttl_days" in body:
+        tok = _make_session_token(new_user)
+        if tok:
+            resp.set_cookie(
+                key=_SESSION_COOKIE_NAME,
+                value=tok,
+                max_age=_get_session_ttl_sec(),
+                httponly=True,
+                samesite="lax",
+                path="/",
+            )
+    return resp
+
+
+@app.post("/api/account/password")
+async def update_account_password(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="JSON inválido")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Payload inválido")
+
+    cur_pw = str(body.get("current_password") or "")
+    new_pw = str(body.get("new_password") or "")
+    conf_pw = str(body.get("confirm_password") or "")
+
+    if not _verify_password(cur_pw):
+        raise HTTPException(status_code=401, detail="La contraseña actual es incorrecta")
+    if len(new_pw) < 10:
+        raise HTTPException(status_code=400, detail="La nueva contraseña debe tener al menos 10 caracteres")
+    if new_pw != conf_pw:
+        raise HTTPException(status_code=400, detail="La confirmación no coincide con la nueva contraseña")
+
+    new_hash = _hash_password(new_pw)
+    new_secret = secrets.token_hex(32)
+    _upsert_env_keys({
+        "DASHBOARD_AUTH_PASS_HASH": new_hash,
+        "DASHBOARD_SESSION_SECRET": new_secret,
+    })
+
+    settings = _load_account_settings()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    settings["last_password_change_utc"] = now_iso
+    settings["updated_at_utc"] = now_iso
+    _save_account_settings(settings)
+
+    cur_user, _, _ = _get_auth_config()
+    tok = _make_session_token(cur_user)
+    resp = JSONResponse({"ok": True, "last_password_change_utc": now_iso})
+    if tok:
+        resp.set_cookie(
+            key=_SESSION_COOKIE_NAME,
+            value=tok,
+            max_age=_get_session_ttl_sec(),
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+    return resp
+
+
+@app.post("/api/account/sessions/revoke")
+async def revoke_other_sessions():
+    new_secret = secrets.token_hex(32)
+    _upsert_env_keys({"DASHBOARD_SESSION_SECRET": new_secret})
+    cur_user, _, _ = _get_auth_config()
+    tok = _make_session_token(cur_user)
+    resp = JSONResponse({"ok": True, "message": "Sesiones anteriores invalidadas"})
+    if tok:
+        resp.set_cookie(
+            key=_SESSION_COOKIE_NAME,
+            value=tok,
+            max_age=_get_session_ttl_sec(),
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+    return resp
+
+
+@app.post("/api/account/unblock-ips")
+async def clear_blocked_ips():
+    cleared = len(_IP_BANNED_UNTIL)
+    _IP_BANNED_UNTIL.clear()
+    _IP_AUTH_FAILS.clear()
+    _IP_SCAN_STRIKES.clear()
+    return {"ok": True, "cleared": cleared}
 
 
 @app.middleware("http")

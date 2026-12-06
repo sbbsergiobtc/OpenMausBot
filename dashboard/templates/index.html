@@ -1714,7 +1714,33 @@
             <span>Bitácora & Informes</span>
           </button>
 
+          <button onclick="switchTab('account')" id="side-tab-account" data-nav-id="account" class="sidebar-link">
+            <i class="fa-solid fa-sliders text-xs text-[#3C45A5] mr-2.5 w-4 text-center"></i>
+            <span>Configuración</span>
+          </button>
+
         </nav>
+      </div>
+
+      <!-- Pie Fijo de Cuenta y Acceso -->
+      <div class="pt-4 mt-4 border-t border-[#E6E2D8] flex items-center justify-between gap-2">
+        <button type="button" onclick="switchTab('account')" class="flex items-center gap-2.5 min-w-0 text-left hover:opacity-85 transition cursor-pointer" title="Abrir Configuración de Cuenta">
+          <div class="w-8 h-8 rounded-[10px] bg-[#FFFFFF] border border-[#E6E2D8] flex items-center justify-center flex-shrink-0 text-[#3C45A5] text-xs font-bold">
+            <i class="fa-regular fa-user"></i>
+          </div>
+          <div class="min-w-0">
+            <p id="sidebar-account-name" class="text-xs font-bold text-[#181A20] truncate">sergio</p>
+            <p id="sidebar-account-sub" class="text-[10px] text-[#6E6D68] truncate font-mono">Sesión Protegida</p>
+          </div>
+        </button>
+        <div class="flex items-center gap-1 flex-shrink-0">
+          <button type="button" onclick="switchTab('account')" class="p-1.5 rounded-lg text-[#6E6D68] hover:text-[#181A20] hover:bg-[#E6E2D8]/60 transition cursor-pointer" title="Configuración de Cuenta">
+            <i class="fa-solid fa-gear text-xs"></i>
+          </button>
+          <a href="/logout" class="p-1.5 rounded-lg text-[#6E6D68] hover:text-[#D70015] hover:bg-rose-50 transition" title="Cerrar sesión">
+            <i class="fa-solid fa-right-from-bracket text-xs"></i>
+          </a>
+        </div>
       </div>
 
       </aside>
@@ -4491,6 +4517,221 @@
 
     </div>
 
+    <!-- ==================== TAB CONFIGURACIÓN DE CUENTA & SEGURIDAD ==================== -->
+    <div id="tab-content-account" class="tab-pane hidden space-y-6">
+      <div id="account-feedback-banner" class="hidden px-4 py-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <i id="account-feedback-icon" class="fa-solid fa-circle-check"></i>
+          <span id="account-feedback-text">Cambios guardados.</span>
+        </div>
+        <button type="button" onclick="document.getElementById('account-feedback-banner').classList.add('hidden')" class="opacity-70 hover:opacity-100 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <!-- Card 1: Perfil e Identidad de Acceso -->
+        <section class="glass-card p-6 rounded-2xl border border-[#E6E2D8] space-y-5">
+          <div class="flex items-center justify-between gap-3 border-b border-[#E6E2D8] pb-4">
+            <div class="flex items-center gap-3">
+              <div class="w-9 h-9 rounded-xl bg-[#EFECE6] border border-[#E6E2D8] flex items-center justify-center text-[#3C45A5]">
+                <i class="fa-regular fa-id-card text-sm"></i>
+              </div>
+              <div>
+                <p class="overline-text">IDENTIDAD &amp; ACCESO</p>
+                <h3 class="text-base font-bold text-[#181A20]">Perfil y Nombre de Usuario</h3>
+              </div>
+            </div>
+            <span class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-[#EFECE6] text-[#3C45A5] font-semibold">AUTH ACTIVA</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="acc-display-name" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Nombre visible</label>
+              <input id="acc-display-name" type="text" placeholder="Sergio" class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]" />
+            </div>
+            <div>
+              <label for="acc-username" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Usuario de login</label>
+              <input id="acc-username" type="text" placeholder="sergio" autocomplete="username" class="w-full px-3.5 py-2.5 text-sm font-mono rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]" />
+            </div>
+            <div>
+              <label for="acc-email" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Email de contacto / alertas</label>
+              <input id="acc-email" type="email" placeholder="tu@email.com" autocomplete="email" class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]" />
+            </div>
+            <div>
+              <label for="acc-timezone" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Zona horaria preferida</label>
+              <select id="acc-timezone" class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]">
+                <option value="Europe/Madrid">Europe/Madrid (CET/CEST)</option>
+                <option value="UTC">UTC (Universal)</option>
+                <option value="America/New_York">America/New_York (CME / NYSE)</option>
+                <option value="Europe/London">Europe/London (LSE / FX)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between pt-2 border-t border-[#E6E2D8]">
+            <p class="text-[11px] text-[#6E6D68]">Última actualización: <span id="acc-updated-at" class="font-mono">—</span></p>
+            <button type="button" onclick="saveAccountProfile()" class="px-4 py-2 rounded-xl bg-[#3C45A5] hover:bg-[#31398D] text-white text-xs font-bold transition shadow-sm flex items-center gap-2 cursor-pointer">
+              <i class="fa-solid fa-floppy-disk"></i><span>Guardar perfil</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Card 2: Seguridad y Cambio de Contraseña -->
+        <section class="glass-card p-6 rounded-2xl border border-[#E6E2D8] space-y-5">
+          <div class="flex items-center justify-between gap-3 border-b border-[#E6E2D8] pb-4">
+            <div class="flex items-center gap-3">
+              <div class="w-9 h-9 rounded-xl bg-[#EFECE6] border border-[#E6E2D8] flex items-center justify-center text-[#3C45A5]">
+                <i class="fa-solid fa-key text-sm"></i>
+              </div>
+              <div>
+                <p class="overline-text">CREDENCIALES PBKDF2-SHA256</p>
+                <h3 class="text-base font-bold text-[#181A20]">Cambiar Contraseña</h3>
+              </div>
+            </div>
+            <span id="acc-last-pw-change" class="text-[11px] font-mono text-[#6E6D68]">Sin rotación</span>
+          </div>
+
+          <div class="space-y-3.5">
+            <div>
+              <label for="acc-cur-pw" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Contraseña actual</label>
+              <input id="acc-cur-pw" type="password" autocomplete="current-password" class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]" />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="acc-new-pw" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Nueva contraseña (mín. 10 car.)</label>
+                <div class="relative flex items-center">
+                  <input id="acc-new-pw" type="password" autocomplete="new-password" oninput="updateAccPwStrength(this.value)" class="w-full px-3.5 py-2.5 pr-9 text-sm rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]" />
+                  <button type="button" onclick="toggleAccPwVis('acc-new-pw', 'acc-pw-eye')" class="absolute right-2.5 text-[#9E9C94] hover:text-[#181A20] cursor-pointer"><i id="acc-pw-eye" class="fa-regular fa-eye text-xs"></i></button>
+                </div>
+              </div>
+              <div>
+                <label for="acc-conf-pw" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Confirmar nueva contraseña</label>
+                <input id="acc-conf-pw" type="password" autocomplete="new-password" class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]" />
+              </div>
+            </div>
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-[11px] text-[#6E6D68]">
+                <span>Fortaleza criptográfica</span>
+                <span id="acc-pw-strength-label" class="font-mono font-semibold">—</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-[#EAE5DC] overflow-hidden">
+                <div id="acc-pw-strength-bar" class="h-full w-0 bg-[#9E9C94] transition-all duration-200"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between pt-2 border-t border-[#E6E2D8]">
+            <p class="text-[11px] text-[#6E6D68]">Rota el secreto HMAC e invalida cookies antiguas.</p>
+            <button type="button" onclick="saveAccountPassword()" class="px-4 py-2 rounded-xl bg-[#181A20] hover:bg-[#2C303A] text-white text-xs font-bold transition shadow-sm flex items-center gap-2 cursor-pointer">
+              <i class="fa-solid fa-shield-check"></i><span>Actualizar contraseña</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Card 3: Preferencias de Mesa, Apariencia y Alertas -->
+        <section class="glass-card p-6 rounded-2xl border border-[#E6E2D8] space-y-5">
+          <div class="flex items-center justify-between gap-3 border-b border-[#E6E2D8] pb-4">
+            <div class="flex items-center gap-3">
+              <div class="w-9 h-9 rounded-xl bg-[#EFECE6] border border-[#E6E2D8] flex items-center justify-center text-[#3C45A5]">
+                <i class="fa-solid fa-sliders text-sm"></i>
+              </div>
+              <div>
+                <p class="overline-text">TERMINAL &amp; RIESGO EOD</p>
+                <h3 class="text-base font-bold text-[#181A20]">Preferencias y Alertas</h3>
+              </div>
+            </div>
+            <button type="button" onclick="toggleDashboardTheme(); syncAccountThemeLabel();" class="px-3 py-1.5 rounded-lg border border-[#E6E2D8] bg-[#FFFFFF] text-xs font-semibold text-[#181A20] hover:bg-[#EFECE6] transition flex items-center gap-1.5 cursor-pointer">
+              <i class="fa-solid fa-circle-half-stroke text-[#3C45A5]"></i><span id="acc-theme-status">Claro / Oscuro</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="acc-default-desk" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Mesa inicial por defecto</label>
+              <select id="acc-default-desk" class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]">
+                <option value="CAPITAL_PROPIO">Capital Propio ($1.000 base)</option>
+                <option value="PROP_FIRM">Fondeo Prop Firm (EOD DD)</option>
+              </select>
+            </div>
+            <div>
+              <label for="acc-session-ttl" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Duración de sesión (cookie)</label>
+              <select id="acc-session-ttl" class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]">
+                <option value="1">1 día (máxima seguridad)</option>
+                <option value="7">7 días (recomendado)</option>
+                <option value="14">14 días</option>
+                <option value="30">30 días</option>
+              </select>
+            </div>
+            <div>
+              <label for="acc-eod-alert" class="block text-xs font-semibold text-[#6E6D68] mb-1.5">Alerta preventiva EOD DD (%)</label>
+              <input id="acc-eod-alert" type="number" step="0.1" min="0.5" max="20" value="3.5" class="w-full px-3.5 py-2.5 text-sm font-mono rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] text-[#181A20] focus:outline-none focus:border-[#3C45A5]" />
+            </div>
+            <div class="flex items-end">
+              <label class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] cursor-pointer">
+                <span class="text-xs font-semibold text-[#181A20]">Alertas Telegram (@AlphaReporter)</span>
+                <input id="acc-notify-tg" type="checkbox" checked class="w-4 h-4 accent-[#3C45A5]" />
+              </label>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between pt-2 border-t border-[#E6E2D8]">
+            <p class="text-[11px] text-[#6E6D68]">Drawdown evaluado exclusivamente a cierre diario (EOD).</p>
+            <button type="button" onclick="saveAccountPreferences()" class="px-4 py-2 rounded-xl bg-[#3C45A5] hover:bg-[#31398D] text-white text-xs font-bold transition shadow-sm flex items-center gap-2 cursor-pointer">
+              <i class="fa-solid fa-check"></i><span>Guardar preferencias</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Card 4: Sesiones y Protección Perimetral -->
+        <section class="glass-card p-6 rounded-2xl border border-[#E6E2D8] space-y-5">
+          <div class="flex items-center justify-between gap-3 border-b border-[#E6E2D8] pb-4">
+            <div class="flex items-center gap-3">
+              <div class="w-9 h-9 rounded-xl bg-[#EFECE6] border border-[#E6E2D8] flex items-center justify-center text-[#3C45A5]">
+                <i class="fa-solid fa-shield-halved text-sm"></i>
+              </div>
+              <div>
+                <p class="overline-text">PERÍMETRO &amp; SESIONES</p>
+                <h3 class="text-base font-bold text-[#181A20]">Estado de Seguridad en Vivo</h3>
+              </div>
+            </div>
+            <span class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">HARDENED</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 text-xs">
+            <div class="p-3 rounded-xl border border-[#E6E2D8] bg-[#FFFFFF]">
+              <p class="text-[11px] text-[#6E6D68]">Cifrado Contraseña</p>
+              <p id="sec-auth-method" class="font-bold font-mono text-[#181A20] mt-0.5">PBKDF2-SHA256 (200k)</p>
+            </div>
+            <div class="p-3 rounded-xl border border-[#E6E2D8] bg-[#FFFFFF]">
+              <p class="text-[11px] text-[#6E6D68]">Docs / OpenAPI Público</p>
+              <p id="sec-docs-status" class="font-bold font-mono text-emerald-700 mt-0.5">Desactivado (404)</p>
+            </div>
+            <div class="p-3 rounded-xl border border-[#E6E2D8] bg-[#FFFFFF]">
+              <p class="text-[11px] text-[#6E6D68]">Límite Tasa / Fuerza Bruta</p>
+              <p id="sec-rate-limit" class="font-bold font-mono text-[#181A20] mt-0.5">180 req/m &middot; 5 fallos</p>
+            </div>
+            <div class="p-3 rounded-xl border border-[#E6E2D8] bg-[#FFFFFF]">
+              <p class="text-[11px] text-[#6E6D68]">IPs bloqueadas ahora</p>
+              <p id="sec-active-bans" class="font-bold font-mono text-[#181A20] mt-0.5">0</p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#E6E2D8]">
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="revokeOtherSessions()" class="px-3.5 py-2 rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] hover:bg-[#EFECE6] text-xs font-semibold text-[#181A20] transition cursor-pointer">
+                <i class="fa-solid fa-rotate mr-1.5 text-[#3C45A5]"></i>Invalidar otras sesiones
+              </button>
+              <button type="button" onclick="clearBlockedIps()" class="px-3.5 py-2 rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] hover:bg-[#EFECE6] text-xs font-semibold text-[#181A20] transition cursor-pointer">
+                <i class="fa-solid fa-unlock mr-1.5 text-amber-600"></i>Limpiar IPs bloqueadas
+              </button>
+            </div>
+            <a href="/logout" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition shadow-sm inline-flex items-center gap-2">
+              <i class="fa-solid fa-right-from-bracket"></i><span>Cerrar sesión</span>
+            </a>
+          </div>
+        </section>
+      </div>
+    </div>
+
       </div>
 
     </main>
@@ -4755,7 +4996,8 @@
       'strategies': 'Catálogo de Estrategias',
       'config': 'Reglas de Riesgo Institucional',
       'journal': 'Bitácora & Informes Oficiales',
-      'chart': 'Gráficos TradingView · Auditoría de Estrategias e Indicadores'
+      'chart': 'Gráficos TradingView · Auditoría de Estrategias e Indicadores',
+      'account': 'Configuración de Cuenta & Seguridad'
     };
 
     function switchTab(tabId) {
@@ -4841,6 +5083,8 @@
       } else if (tabId === 'dashboard') {
         if (typeof updateCockpitKPIs === 'function') updateCockpitKPIs(currentDeskMode);
         if (typeof renderCockpitPortfolioTable === 'function') renderCockpitPortfolioTable();
+      } else if (tabId === 'account') {
+        if (typeof fetchAccountSettings === 'function') fetchAccountSettings();
       }
     }
 
@@ -10312,6 +10556,218 @@
       }
     }
 
+    // =========================================================================
+    // CONFIGURACIÓN DE CUENTA, SEGURIDAD Y PREFERENCIAS
+    // =========================================================================
+    function showAccountFeedback(msg, isError = false) {
+      const box = document.getElementById('account-feedback-banner');
+      const txt = document.getElementById('account-feedback-text');
+      const ic = document.getElementById('account-feedback-icon');
+      if (!box || !txt || !ic) return;
+      box.classList.remove('hidden', 'bg-emerald-50', 'border-emerald-200', 'text-emerald-800', 'bg-rose-50', 'border-rose-200', 'text-rose-800');
+      if (isError) {
+        box.classList.add('bg-rose-50', 'border-rose-200', 'text-rose-800');
+        ic.className = 'fa-solid fa-triangle-exclamation';
+      } else {
+        box.classList.add('bg-emerald-50', 'border-emerald-200', 'text-emerald-800');
+        ic.className = 'fa-solid fa-circle-check';
+      }
+      txt.innerText = msg;
+    }
+
+    function toggleAccPwVis(inputId, iconId) {
+      const el = document.getElementById(inputId);
+      const ic = document.getElementById(iconId);
+      if (!el) return;
+      if (el.type === 'password') {
+        el.type = 'text';
+        if (ic) ic.className = 'fa-regular fa-eye-slash text-xs';
+      } else {
+        el.type = 'password';
+        if (ic) ic.className = 'fa-regular fa-eye text-xs';
+      }
+    }
+
+    function updateAccPwStrength(pw) {
+      const bar = document.getElementById('acc-pw-strength-bar');
+      const lbl = document.getElementById('acc-pw-strength-label');
+      if (!bar || !lbl) return;
+      if (!pw) {
+        bar.style.width = '0%';
+        bar.className = 'h-full w-0 bg-[#9E9C94] transition-all duration-200';
+        lbl.innerText = '—';
+        return;
+      }
+      let score = 0;
+      if (pw.length >= 10) score++;
+      if (pw.length >= 14) score++;
+      if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score++;
+      if (/\d/.test(pw)) score++;
+      if (/[^A-Za-z0-9]/.test(pw)) score++;
+      if (score <= 2) {
+        bar.style.width = '35%';
+        bar.className = 'h-full bg-rose-500 transition-all duration-200';
+        lbl.innerText = 'Débil';
+      } else if (score <= 3) {
+        bar.style.width = '68%';
+        bar.className = 'h-full bg-amber-500 transition-all duration-200';
+        lbl.innerText = 'Media';
+      } else {
+        bar.style.width = '100%';
+        bar.className = 'h-full bg-emerald-600 transition-all duration-200';
+        lbl.innerText = 'Fuerte';
+      }
+    }
+
+    function syncAccountThemeLabel() {
+      const el = document.getElementById('acc-theme-status');
+      if (!el) return;
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      el.innerText = isDark ? 'Modo Oscuro activo' : 'Modo Claro activo';
+    }
+
+    async function fetchAccountSettings() {
+      try {
+        const res = await fetch('/api/account/settings');
+        if (!res.ok) return;
+        const d = await res.json();
+        const nameBadge = document.getElementById('sidebar-account-name');
+        const subBadge = document.getElementById('sidebar-account-sub');
+        if (nameBadge) nameBadge.innerText = d.display_name || d.username || 'sergio';
+        if (subBadge) subBadge.innerText = d.email || `@${d.username || 'sergio'}`;
+
+        const setVal = (id, v) => { const e = document.getElementById(id); if (e && v !== undefined && v !== null) e.value = v; };
+        setVal('acc-display-name', d.display_name || '');
+        setVal('acc-username', d.username || '');
+        setVal('acc-email', d.email || '');
+        setVal('acc-timezone', d.timezone || 'Europe/Madrid');
+        setVal('acc-default-desk', d.default_desk_mode || 'CAPITAL_PROPIO');
+        setVal('acc-session-ttl', String(d.session_ttl_days || 7));
+        setVal('acc-eod-alert', d.risk_alert_eod_dd_pct || 3.5);
+        const tgEl = document.getElementById('acc-notify-tg');
+        if (tgEl) tgEl.checked = Boolean(d.notify_telegram);
+
+        const updEl = document.getElementById('acc-updated-at');
+        if (updEl) updEl.innerText = d.updated_at_utc ? String(d.updated_at_utc).slice(0, 19).replace('T', ' ') + ' UTC' : '—';
+        const pwEl = document.getElementById('acc-last-pw-change');
+        if (pwEl) pwEl.innerText = d.last_password_change_utc ? 'Rotada ' + String(d.last_password_change_utc).slice(0, 10) : 'Sin rotación manual';
+
+        if (d.security) {
+          const setTx = (id, t) => { const e = document.getElementById(id); if (e) e.innerText = t; };
+          setTx('sec-auth-method', d.security.auth_method || 'PBKDF2-SHA256');
+          setTx('sec-docs-status', d.security.docs_disabled ? 'Desactivado (404)' : 'Activo');
+          setTx('sec-rate-limit', `${d.security.rate_limit_rpm || 180} req/m · ${d.security.brute_force_max_fails || 5} fallos`);
+          setTx('sec-active-bans', String(d.security.active_ip_bans ?? 0));
+        }
+        syncAccountThemeLabel();
+      } catch (e) {
+        console.warn('Error loading account settings:', e);
+      }
+    }
+
+    async function saveAccountProfile() {
+      const payload = {
+        display_name: (document.getElementById('acc-display-name')?.value || '').trim(),
+        username: (document.getElementById('acc-username')?.value || '').trim(),
+        email: (document.getElementById('acc-email')?.value || '').trim(),
+        timezone: document.getElementById('acc-timezone')?.value || 'Europe/Madrid',
+      };
+      try {
+        const r = await fetch('/api/account/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await r.json();
+        if (!r.ok) {
+          showAccountFeedback(data.detail || 'Error al guardar perfil', true);
+          return;
+        }
+        showAccountFeedback('Perfil y credenciales de usuario actualizados.');
+        fetchAccountSettings();
+      } catch (e) {
+        showAccountFeedback('Error de conexión guardando perfil.', true);
+      }
+    }
+
+    async function saveAccountPassword() {
+      const current_password = document.getElementById('acc-cur-pw')?.value || '';
+      const new_password = document.getElementById('acc-new-pw')?.value || '';
+      const confirm_password = document.getElementById('acc-conf-pw')?.value || '';
+      try {
+        const r = await fetch('/api/account/password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ current_password, new_password, confirm_password }),
+        });
+        const data = await r.json();
+        if (!r.ok) {
+          showAccountFeedback(data.detail || 'No se pudo actualizar la contraseña', true);
+          return;
+        }
+        ['acc-cur-pw', 'acc-new-pw', 'acc-conf-pw'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+        updateAccPwStrength('');
+        showAccountFeedback('Contraseña actualizada y sesión renovada correctamente.');
+        fetchAccountSettings();
+      } catch (e) {
+        showAccountFeedback('Error de conexión actualizando contraseña.', true);
+      }
+    }
+
+    async function saveAccountPreferences() {
+      const payload = {
+        default_desk_mode: document.getElementById('acc-default-desk')?.value || 'CAPITAL_PROPIO',
+        session_ttl_days: Number(document.getElementById('acc-session-ttl')?.value || 7),
+        risk_alert_eod_dd_pct: Number(document.getElementById('acc-eod-alert')?.value || 3.5),
+        notify_telegram: Boolean(document.getElementById('acc-notify-tg')?.checked),
+      };
+      try {
+        const r = await fetch('/api/account/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await r.json();
+        if (!r.ok) {
+          showAccountFeedback(data.detail || 'Error al guardar preferencias', true);
+          return;
+        }
+        showAccountFeedback('Preferencias de mesa, sesión y alertas EOD guardadas.');
+        fetchAccountSettings();
+      } catch (e) {
+        showAccountFeedback('Error de conexión guardando preferencias.', true);
+      }
+    }
+
+    async function revokeOtherSessions() {
+      try {
+        const r = await fetch('/api/account/sessions/revoke', { method: 'POST' });
+        const data = await r.json();
+        if (!r.ok) {
+          showAccountFeedback(data.detail || 'No se pudieron invalidar sesiones', true);
+          return;
+        }
+        showAccountFeedback('Sesiones en otros dispositivos invalidadas. Tu sesión actual sigue activa.');
+      } catch (e) {
+        showAccountFeedback('Error invalidando sesiones.', true);
+      }
+    }
+
+    async function clearBlockedIps() {
+      try {
+        const r = await fetch('/api/account/unblock-ips', { method: 'POST' });
+        const data = await r.json();
+        if (!r.ok) {
+          showAccountFeedback(data.detail || 'Error limpiando IPs', true);
+          return;
+        }
+        showAccountFeedback(`Lista de bloqueos temporales limpiada (${data.cleared || 0} IPs).`);
+        fetchAccountSettings();
+      } catch (e) {
+        showAccountFeedback('Error limpiando bloqueos de IP.', true);
+      }
+    }
+
     // Arranque unificado y pollers ligeros conscientes de pestaña activa (sin bloquear botones)
     window.addEventListener('DOMContentLoaded', () => {
       if (localStorage.getItem('sidebar_collapsed') === 'true' && window.innerWidth >= 1024) {
@@ -10320,6 +10776,7 @@
       window.currentActiveTab = window.currentActiveTab || 'dashboard';
       checkFeedPing();
       fetchCurrentDashboard();
+      fetchAccountSettings();
 
       // Ping cada 8s solo si la pestaña del navegador está visible
       setInterval(() => {
