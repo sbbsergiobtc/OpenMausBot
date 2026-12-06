@@ -1,3 +1,4 @@
+import os
 import sys
 import paramiko
 from datetime import datetime, timezone
@@ -5,7 +6,7 @@ from datetime import datetime, timezone
 sys.stdout.reconfigure(encoding='utf-8')
 ssh = paramiko.SSHClient()
 ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-ssh.connect('169.58.230.132', username='root', password='4722ADwTjGA')
+ssh.connect('169.58.230.132', username='root', password=os.environ.get("VPS_ROOT_PASS", ""))
 
 vps_script = """import pathlib, os, json
 from datetime import datetime, timezone

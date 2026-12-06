@@ -1,10 +1,11 @@
+import os
 import sys
 import paramiko
 
 sys.stdout.reconfigure(encoding='utf-8')
 ssh = paramiko.SSHClient()
 ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-ssh.connect('169.58.230.132', username='root', password='4722ADwTjGA')
+ssh.connect('169.58.230.132', username='root', password=os.environ.get("VPS_ROOT_PASS", ""))
 
 cmd = """
 rm -f /usr/local/bin/python3 /usr/local/bin/python /usr/local/bin/pip /usr/local/bin/pip3

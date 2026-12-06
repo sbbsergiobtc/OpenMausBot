@@ -273,6 +273,48 @@ def get_tick():
         return {'status': 'ok', 'tick': tick._asdict()}
 
 
+@app.route('/rates', method='GET')
+def get_rates():
+    sym = request.query.get('symbol')
+    if not sym:
+        return {'status': 'error', 'message': 'symbol required'}
+    tf_str = str(request.query.get('timeframe', '1h') or '1h').strip().lower()
+    try:
+        count = max(1, min(5000, int(request.query.get('count', 500) or 500)))
+    except Exception:
+        count = 500
+    tf_map = {
+        '5m': mt5.TIMEFRAME_M5,
+        '15m': mt5.TIMEFRAME_M15,
+        '30m': mt5.TIMEFRAME_M30,
+        '1h': mt5.TIMEFRAME_H1,
+        '2h': mt5.TIMEFRAME_H2,
+        '3h': mt5.TIMEFRAME_H3,
+        '4h': mt5.TIMEFRAME_H4,
+        '12h': mt5.TIMEFRAME_H12,
+        '1d': mt5.TIMEFRAME_D1,
+    }
+    tf_const = tf_map.get(tf_str, mt5.TIMEFRAME_H1)
+    with _MT5_LOCK:
+        ensure_connected()
+        mt5.symbol_select(sym, True)
+        rates = mt5.copy_rates_from_pos(sym, tf_const, 0, count)
+        if rates is None or len(rates) == 0:
+            return {'status': 'error', 'message': f'No rates for {sym} {tf_str}', 'error': mt5.last_error(), 'bars': []}
+        bars = [
+            {
+                't': int(r['time']),
+                'o': float(r['open']),
+                'h': float(r['high']),
+                'l': float(r['low']),
+                'c': float(r['close']),
+                'v': float(r['tick_volume']),
+            }
+            for r in rates
+        ]
+        return {'status': 'ok', 'symbol': sym, 'timeframe': tf_str, 'bars': bars}
+
+
 @app.route('/positions', method='GET')
 def get_positions():
     target = request.query.get('account') or request.query.get('branch')

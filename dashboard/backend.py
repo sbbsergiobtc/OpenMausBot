@@ -6,11 +6,15 @@ Desarrollado con FastAPI · Desk Lead Nexus
 
 import os
 import re
+import hmac
+import hashlib
+import base64
 import time
 import json
 import yaml
 import glob
 import sqlite3
+from urllib.parse import parse_qs
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 from pydantic import BaseModel
@@ -19,7 +23,7 @@ import numpy as np
 import zoneinfo
 from datetime import datetime, timezone, timedelta
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 import requests
@@ -30,20 +34,51 @@ BASE_DIR = Path('/root/AlgrokQuant') if Path('/root/AlgrokQuant').exists() else 
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+
+def _load_dotenv_auth():
+    env_file = BASE_DIR / ".env"
+    if not env_file.exists():
+        return
+    try:
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            k, v = s.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k in ("DASHBOARD_AUTH_USER", "DASHBOARD_AUTH_PASS_HASH", "DASHBOARD_SESSION_SECRET"):
+                os.environ.setdefault(k, v)
+    except Exception:
+        pass
+
+
+_load_dotenv_auth()
+
 try:
     from jev.screener import JevScreener
     jev_screener = JevScreener()
 except Exception as e:
     jev_screener = None
 
-app = FastAPI(title="AlgrokQuant Institutional Dashboard API", version="2.0.0")
+app = FastAPI(
+    title="AlgrokQuant Institutional Dashboard API",
+    version="2.0.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://169.58.230.132:8080",
+    ],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 from collections import deque as _deque
@@ -53,13 +88,200 @@ _SCANNER_PATH_MARKERS = (
     "/web-console", "/invoker", "/fog/", "/patroni", "error.log",
 )
 _SCANNER_EXTS = (".php", ".jsp", ".asp", ".aspx", ".cgi")
+_DISABLED_SCHEMA_PATHS = ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect")
+_AUTH_EXEMPT_PATHS = ("/login", "/logout", "/api/ping")
 _RATE_WINDOW_SEC = 60.0
 _RATE_MAX_REQ = 180
 _SCANNER_STRIKE_LIMIT = 15
 _BAN_DURATION_SEC = 600.0
+_AUTH_FAIL_MAX = 5
+_AUTH_BLOCK_SEC = 900.0
+_SESSION_COOKIE_NAME = "algrok_session"
+_SESSION_TTL_SEC = 7 * 86400
 _IP_REQ_HIST: Dict[str, Any] = {}
 _IP_SCAN_STRIKES: Dict[str, Any] = {}
 _IP_BANNED_UNTIL: Dict[str, float] = {}
+_IP_AUTH_FAILS: Dict[str, Any] = {}
+
+
+def _get_auth_config():
+    user = os.environ.get("DASHBOARD_AUTH_USER", "sergio").strip() or "sergio"
+    pw_hash = os.environ.get("DASHBOARD_AUTH_PASS_HASH", "").strip()
+    sec = os.environ.get("DASHBOARD_SESSION_SECRET", "").strip()
+    return user, pw_hash, sec
+
+
+def _verify_password(plain: str) -> bool:
+    _, stored, _ = _get_auth_config()
+    if not plain or not stored or not stored.startswith("pbkdf2_sha256$"):
+        return False
+    parts = stored.split("$")
+    if len(parts) != 4:
+        return False
+    try:
+        iters = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        expected_hex = parts[3]
+        dk = hashlib.pbkdf2_hmac("sha256", plain.encode("utf-8"), salt, iters).hex()
+        return hmac.compare_digest(dk, expected_hex)
+    except Exception:
+        return False
+
+
+def _make_session_token(username: str) -> str:
+    _, _, secret = _get_auth_config()
+    if not secret:
+        return ""
+    exp = int(time.time()) + _SESSION_TTL_SEC
+    u_b64 = base64.urlsafe_b64encode(username.encode("utf-8")).decode("ascii")
+    payload = f"{u_b64}.{exp}"
+    sig = hmac.new(secret.encode("utf-8"), payload.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def _verify_session_token(token: Optional[str]) -> Optional[str]:
+    _, _, secret = _get_auth_config()
+    if not token or not secret:
+        return None
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    u_b64, exp_s, sig = parts
+    payload = f"{u_b64}.{exp_s}"
+    expected_sig = hmac.new(secret.encode("utf-8"), payload.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        return None
+    try:
+        if int(exp_s) < int(time.time()):
+            return None
+        return base64.urlsafe_b64decode(u_b64.encode("ascii")).decode("utf-8")
+    except Exception:
+        return None
+
+
+def _check_basic_auth(auth_header: Optional[str]) -> Optional[bool]:
+    if not auth_header:
+        return None
+    if not auth_header.lower().startswith("basic "):
+        return False
+    expected_user, _, _ = _get_auth_config()
+    try:
+        raw = base64.b64decode(auth_header.split(" ", 1)[1].strip()).decode("utf-8", errors="strict")
+        if ":" not in raw:
+            return False
+        u, p = raw.split(":", 1)
+        return hmac.compare_digest(u, expected_user) and _verify_password(p)
+    except Exception:
+        return False
+
+
+def _record_auth_failure(client_ip: str, now_t: float) -> bool:
+    if not client_ip:
+        return False
+    fails = _IP_AUTH_FAILS.setdefault(client_ip, _deque())
+    fails.append(now_t)
+    while fails and (now_t - fails[0]) > _AUTH_BLOCK_SEC:
+        fails.popleft()
+    if len(fails) >= _AUTH_FAIL_MAX:
+        _IP_BANNED_UNTIL[client_ip] = now_t + _AUTH_BLOCK_SEC
+        fails.clear()
+        return True
+    return False
+
+
+_LOGIN_PAGE_HTML = (
+    '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8" />'
+    '<meta name="viewport" content="width=device-width, initial-scale=1" />'
+    '<title>AlgrokQuant &middot; Acceso Seguro</title><style>'
+    'body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b0f17;color:#e5e7eb;display:flex;align-items:center;justify-content:center;min-height:100vh;}'
+    '.card{width:100%;max-width:380px;background:#111827;border:1px solid #1f2937;border-radius:12px;padding:28px;box-shadow:0 20px 45px rgba(0,0,0,.55);}'
+    'h1{margin:0 0 6px;font-size:20px;font-weight:700;color:#f9fafb;}'
+    'p.sub{margin:0 0 20px;font-size:13px;color:#9ca3af;}'
+    'label{display:block;font-size:12px;color:#9ca3af;margin-bottom:6px;margin-top:14px;}'
+    'input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #374151;background:#0b0f17;color:#f9fafb;font-size:14px;outline:none;}'
+    'input:focus{border-color:#10b981;}'
+    'button{margin-top:20px;width:100%;padding:11px;border:none;border-radius:8px;background:#10b981;color:#052e16;font-weight:700;font-size:14px;cursor:pointer;}'
+    'button:hover{background:#34d399;}'
+    '.err{margin-top:14px;padding:10px 12px;border-radius:8px;background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.35);color:#fca5a5;font-size:13px;}'
+    '</style></head><body><div class="card">'
+    '<h1>AlgrokQuant Terminal</h1>'
+    '<p class="sub">Autenticaci&oacute;n requerida para acceder al panel</p>'
+    '__ERR_BLOCK__'
+    '<form method="post" action="/login">'
+    '<label for="username">Usuario</label>'
+    '<input id="username" name="username" type="text" autocomplete="username" required autofocus />'
+    '<label for="password">Contrase&ntilde;a</label>'
+    '<input id="password" name="password" type="password" autocomplete="current-password" required />'
+    '<button type="submit">Entrar</button>'
+    '</form></div></body></html>'
+)
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request, err: Optional[str] = None, locked: Optional[str] = None):
+    if locked:
+        err_html = '<div class="err">Demasiados intentos fallidos. IP bloqueada temporalmente (15 min).</div>'
+    elif err:
+        err_html = '<div class="err">Credenciales incorrectas.</div>'
+    else:
+        err_html = ''
+    return HTMLResponse(_LOGIN_PAGE_HTML.replace("__ERR_BLOCK__", err_html), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/login")
+async def login_submit(request: Request):
+    client_ip = (request.client.host if request.client else "") or ""
+    is_local = client_ip in ("127.0.0.1", "::1", "localhost")
+    now_t = time.time()
+    ctype = (request.headers.get("content-type") or "").lower()
+    is_json = "application/json" in ctype
+
+    raw_body = await request.body()
+    username = ""
+    password = ""
+    if is_json:
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+            username = str(payload.get("username") or "").strip()
+            password = str(payload.get("password") or "")
+        except Exception:
+            pass
+    else:
+        parsed = parse_qs(raw_body.decode("utf-8", errors="ignore"))
+        username = (parsed.get("username") or [""])[0].strip()
+        password = (parsed.get("password") or [""])[0]
+
+    expected_user, _, _ = _get_auth_config()
+    if hmac.compare_digest(username, expected_user) and _verify_password(password):
+        _IP_AUTH_FAILS.pop(client_ip, None)
+        tok = _make_session_token(username)
+        if not tok:
+            return JSONResponse({"detail": "Dashboard session secret missing"}, status_code=503)
+        resp = JSONResponse({"ok": True, "user": username}) if is_json else RedirectResponse(url="/", status_code=302)
+        resp.set_cookie(
+            key=_SESSION_COOKIE_NAME,
+            value=tok,
+            max_age=_SESSION_TTL_SEC,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return resp
+
+    locked_now = (not is_local) and _record_auth_failure(client_ip, now_t)
+    if is_json:
+        return JSONResponse(
+            {"detail": "Too many failed attempts" if locked_now else "Invalid credentials"},
+            status_code=429 if locked_now else 401,
+        )
+    return RedirectResponse(url="/login?locked=1" if locked_now else "/login?err=1", status_code=302)
+
+
+@app.get("/logout")
+async def logout_route():
+    resp = RedirectResponse(url="/login", status_code=302)
+    resp.delete_cookie(key=_SESSION_COOKIE_NAME, path="/")
+    return resp
 
 
 @app.middleware("http")
@@ -87,6 +309,9 @@ async def security_scanner_ratelimit_middleware(request: Request, call_next):
                 _IP_BANNED_UNTIL[client_ip] = now_t + _BAN_DURATION_SEC
         return JSONResponse({"detail": "Forbidden"}, status_code=403)
 
+    if path_l in _DISABLED_SCHEMA_PATHS:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
     if not is_local and client_ip:
         hist = _IP_REQ_HIST.setdefault(client_ip, _deque())
         hist.append(now_t)
@@ -95,7 +320,29 @@ async def security_scanner_ratelimit_middleware(request: Request, call_next):
         if len(hist) > _RATE_MAX_REQ:
             return JSONResponse({"detail": "Rate limit exceeded"}, status_code=429)
 
-    return await call_next(request)
+    if not is_local and path_l not in _AUTH_EXEMPT_PATHS:
+        authed = _verify_session_token(request.cookies.get(_SESSION_COOKIE_NAME)) is not None
+        if not authed:
+            basic_res = _check_basic_auth(request.headers.get("authorization"))
+            if basic_res is True:
+                authed = True
+            elif basic_res is False:
+                if _record_auth_failure(client_ip, now_t):
+                    return JSONResponse({"detail": "Too many failed attempts"}, status_code=429)
+        if not authed:
+            accept_l = (request.headers.get("accept") or "").lower()
+            if path_l.startswith("/api/") or path_l.startswith("/ws") or "application/json" in accept_l:
+                return JSONResponse(
+                    {"detail": "Authentication required"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": 'Basic realm="AlgrokQuant"'},
+                )
+            return RedirectResponse(url="/login", status_code=302)
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    return response
 
 DIAS_ES = {
     'Monday': 'Lunes',
@@ -2957,6 +3204,7 @@ def _build_libro_a_massive_payload(mt5_summary: Optional[Dict[str, Any]] = None)
             'closed_trades_count': closed_trades_count,
             'total_pnl_usd': round(total_pnl_usd, 2),
         },
+        'slippage_telemetry': raw.get('slippage_telemetry') or {},
         'open_positions': open_positions,
         'strategies': strategies_list,
     }

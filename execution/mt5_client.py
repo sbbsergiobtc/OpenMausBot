@@ -70,6 +70,11 @@ class MT5Client:
         r.raise_for_status()
         return r.json()
 
+    def get_rates(self, symbol: str, timeframe: str = "1h", count: int = 500) -> Dict[str, Any]:
+        r = self._get_with_retry("/rates", params={"symbol": symbol, "timeframe": timeframe, "count": int(count)})
+        r.raise_for_status()
+        return r.json()
+
     def get_positions(self, symbol: Optional[str] = None, account: Optional[str] = None) -> List[Dict[str, Any]]:
         params = {}
         if symbol:

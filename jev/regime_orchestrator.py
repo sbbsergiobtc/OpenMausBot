@@ -289,7 +289,7 @@ def _normalize_asset_key(symbol: str) -> str:
 def _fetch_live_bars_with_cache(sym_key: str, max_age_sec: int = 300) -> pd.DataFrame:
     """
     Obtiene velas horarias/15m reales actualizadas (con caché en disco de 5 min)
-    combinando Yahoo Finance / Binance API pública y respaldo local Parquet/CSV.
+    combinando IC Markets MT5 / Binance / Hyperliquid y respaldo local Parquet/CSV.
     """
     LIVE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file = LIVE_CACHE_DIR / f"{sym_key}_live_1h.parquet"
@@ -329,21 +329,30 @@ def _fetch_live_bars_with_cache(sym_key: str, max_age_sec: int = 300) -> pd.Data
         except Exception:
             df_live = pd.DataFrame()
     else:
-        yf_map = {"SPX": "^GSPC", "NDX": "^NDX", "EUR_USD": "EURUSD=X"}
-        ticker = yf_map.get(sym_key)
-        if ticker:
+        mt5_map = {"SPX": "US500", "NDX": "USTEC", "EUR_USD": "EURUSD"}
+        mt5_sym = mt5_map.get(sym_key)
+        if mt5_sym:
             try:
-                import yfinance as yf
-                df_y = yf.download(ticker, period="30d", interval="1h", progress=False)
-                if df_y is not None and not df_y.empty:
-                    if isinstance(df_y.columns, pd.MultiIndex):
-                        df_y.columns = df_y.columns.get_level_values(0)
-                    df_y.columns = [str(c).lower() for c in df_y.columns]
-                    df_live = df_y[["open", "high", "low", "close"]].dropna().copy()
-                    if df_live.index.tz is None:
-                        df_live.index = pd.to_datetime(df_live.index, utc=True)
-                    else:
-                        df_live.index = df_live.index.tz_convert("UTC")
+                import urllib.request
+                url = f"http://127.0.0.1:8001/rates?symbol={mt5_sym}&timeframe=1h&count=500"
+                with urllib.request.urlopen(url, timeout=8) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                bars = payload.get("bars") or []
+                if isinstance(bars, list) and len(bars) >= 50:
+                    df_live = pd.DataFrame([
+                        {
+                            "timestamp": int(b["t"]),
+                            "open": float(b["o"]),
+                            "high": float(b["h"]),
+                            "low": float(b["l"]),
+                            "close": float(b["c"]),
+                            "volume": float(b.get("v", 0.0)),
+                        }
+                        for b in bars
+                    ])
+                    df_live["dt"] = pd.to_datetime(df_live["timestamp"], unit="s", utc=True)
+                    df_live.set_index("dt", inplace=True)
+                    df_live = df_live[["open", "high", "low", "close", "volume"]].dropna()
             except Exception:
                 df_live = pd.DataFrame()
 

@@ -1,0 +1,61 @@
+{
+  "icmarkets_mt5": {
+    "platform": "MT5",
+    "login": "YOUR_LOGIN",
+    "password": "YOUR_PASSWORD",
+    "server": "ICMarketsSC-Demo",
+    "type": "demo",
+    "leverage": 30,
+    "balance": 1000.0,
+    "desk": "CAPITAL_PROPIO",
+    "description": "Simulaci\u00f3n capital real de 1000$ en CFDs (Apalancamiento 1:30)"
+  },
+  "icmarkets_mt5_cfd_50k": {
+    "platform": "MT5",
+    "login": "YOUR_LOGIN",
+    "password": "YOUR_PASSWORD",
+    "server": "ICMarketsSC-Demo",
+    "type": "demo",
+    "leverage": 100,
+    "balance": 50000.0,
+    "desk": "PROP_FIRM_CFD",
+    "description": "Simulaci\u00f3n capital real y/o fondeo de 50000$ en CFDs (Apalancamiento 1:100)"
+  },
+  "icmarkets_mt5_futures_50k": {
+    "platform": "MT5",
+    "login": "YOUR_LOGIN",
+    "password": "YOUR_PASSWORD",
+    "server": "ICMarketsSC-Demo",
+    "type": "demo",
+    "leverage": 100,
+    "balance": 50000.0,
+    "desk": "PROP_FIRM_FUTURES",
+    "description": "Simulaci\u00f3n fondeo de 50000$ en futuros CME (Apalancamiento 1:100)"
+  },
+  "icmarkets_ctrader": {
+    "platform": "cTrader",
+    "login": "YOUR_LOGIN",
+    "password": "YOUR_PASSWORD",
+    "server": "ICMarketsSC-Demo",
+    "type": "demo"
+  },
+  "ctrader_the5ers_app": {
+    "client_id": "YOUR_CLIENT_ID",
+    "client_secret": "YOUR_CLIENT_SECRET",
+    "redirect_uri": "http://localhost:5000/callback",
+    "host_live": "live.ctraderapi.com",
+    "host_demo": "demo.ctraderapi.com",
+    "port": 5035
+  },
+  "icmarkets_mt5_libro_a_500k": {
+    "platform": "MT5",
+    "login": "YOUR_LOGIN",
+    "password": "YOUR_PASSWORD",
+    "server": "ICMarketsSC-Demo",
+    "type": "demo",
+    "leverage": 100,
+    "balance": 500000.0,
+    "desk": "LIBRO_A_500K",
+    "description": "Cuenta Demo 500k Libro A - Evaluacion individual simultanea (0.2% = $1,000/trade)"
+  }
+}

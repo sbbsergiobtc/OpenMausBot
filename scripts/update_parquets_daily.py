@@ -13,18 +13,48 @@ from pathlib import Path
 
 import pandas as pd
 import requests
-import yfinance as yf
 
 BASE_DIR = Path("/root/AlgrokQuant")
 PARQUET_CACHE = BASE_DIR / "data" / "parquet_cache"
 HUB_5M_DIR = Path("/root/traiding-hub/data/parquet")
+MT5_BRIDGE_URL = "http://127.0.0.1:8001"
 
-TRADFI_MAP = {
-    "NDX": "^NDX",
-    "SPX": "^GSPC",
-    "EUR_USD": "EURUSD=X",
-    "USD_JPY": "USDJPY=X",
+TRADFI_MT5_MAP = {
+    "NDX": "USTEC",
+    "SPX": "US500",
+    "EUR_USD": "EURUSD",
+    "USD_JPY": "USDJPY",
 }
+
+
+def _fetch_mt5_rates(mt5_symbol: str, timeframe: str, count: int) -> pd.DataFrame:
+    try:
+        r = requests.get(
+            f"{MT5_BRIDGE_URL}/rates",
+            params={"symbol": mt5_symbol, "timeframe": timeframe, "count": int(count)},
+            timeout=15,
+        )
+        if r.status_code != 200:
+            return pd.DataFrame()
+        bars = (r.json() or {}).get("bars") or []
+        if not bars:
+            return pd.DataFrame()
+        df = pd.DataFrame([
+            {
+                "t": int(b["t"]),
+                "open": float(b["o"]),
+                "high": float(b["h"]),
+                "low": float(b["l"]),
+                "close": float(b["c"]),
+                "volume": float(b.get("v", 0.0)),
+            }
+            for b in bars
+        ])
+        df.index = pd.to_datetime(df.pop("t"), unit="s", utc=True)
+        return _normalize_ohlcv(df)
+    except Exception as e:
+        print(f"  [WARN] MT5 /rates {mt5_symbol} {timeframe} error: {e}")
+        return pd.DataFrame()
 
 
 def _atomic_to_parquet(df: pd.DataFrame, target: Path) -> None:
@@ -70,16 +100,14 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     )
 
 
-def update_tradfi_1h_cache(sym: str, yf_ticker: str) -> None:
+def update_tradfi_1h_cache(sym: str, mt5_sym: str) -> None:
     p1h = PARQUET_CACHE / f"{sym}_1h_2016_2026.parquet"
     if not p1h.exists():
         return
     old_df = _normalize_ohlcv(pd.read_parquet(p1h))
-    start_str = (old_df.index.max() - pd.Timedelta(days=5)).strftime("%Y-%m-%d")
-    new_raw = yf.download(yf_ticker, start=start_str, interval="1h", progress=False)
-    new_df = _normalize_ohlcv(new_raw)
+    new_df = _fetch_mt5_rates(mt5_sym, "1h", 500)
     if new_df.empty:
-        print(f"  [WARN] {sym} 1h yfinance vacío")
+        print(f"  [WARN] {sym} 1h MT5 vacío")
         return
 
     merged = pd.concat([old_df, new_df]).sort_index()
@@ -95,7 +123,7 @@ def update_tradfi_1h_cache(sym: str, yf_ticker: str) -> None:
     print(f"  [OK] {sym} cache 1h..1D: {len(old_df)} -> {len(merged)} barras (max={merged.index.max()})")
 
 
-def update_tradfi_5m_hub(sym: str, yf_ticker: str) -> None:
+def update_tradfi_5m_hub(sym: str, mt5_sym: str) -> None:
     yr_dir = HUB_5M_DIR / sym / "5m" / "year=2026"
     if not yr_dir.exists():
         return
@@ -107,11 +135,9 @@ def update_tradfi_5m_hub(sym: str, yf_ticker: str) -> None:
     else:
         last_dt = pd.Timestamp("2026-10-09", tz="UTC")
 
-    start_dt = max(last_dt - pd.Timedelta(days=3), pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=58))
-    new_raw = yf.download(yf_ticker, start=start_dt.strftime("%Y-%m-%d"), interval="5m", progress=False)
-    new_df = _normalize_ohlcv(new_raw)
+    new_df = _fetch_mt5_rates(mt5_sym, "5m", 1500)
     if new_df.empty:
-        print(f"  [WARN] {sym} 5m yfinance vacío")
+        print(f"  [WARN] {sym} 5m MT5 vacío")
         return
 
     new_df = new_df[new_df.index > last_dt]
@@ -200,7 +226,7 @@ def update_btc_crypto_cache() -> None:
 
 def main():
     print(f"=== ACTUALIZACIÓN DIARIA DE PARQUETS ({time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}) ===")
-    for sym, ticker in TRADFI_MAP.items():
+    for sym, ticker in TRADFI_MT5_MAP.items():
         try:
             update_tradfi_1h_cache(sym, ticker)
             update_tradfi_5m_hub(sym, ticker)

@@ -454,7 +454,8 @@ def evaluate_forward_test_incubation_guardian(
         lot_mult = 1.0
         verdict = "OPTIMAL_WITHIN_CONE (Operativa fiel al Backtest · Lote al 100%)"
 
-    ready_for_live = (n_live >= 30) and inside_cone and (traffic_light == "GREEN") and (mean_pnl > 0.0)
+    MIN_OOS_TRADES_FOR_REAL = 30
+    ready_for_live = (n_live >= MIN_OOS_TRADES_FOR_REAL) and inside_cone and (traffic_light == "GREEN") and (mean_pnl > 0.0)
     if ready_for_live:
         verdict = "GRADUATED_FOR_REAL_ACCOUNT (>= 30 trades en Demo dentro del Cono Monte Carlo)"
 

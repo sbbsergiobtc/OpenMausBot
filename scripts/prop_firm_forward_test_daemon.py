@@ -24,7 +24,6 @@ import datetime
 import argparse
 import numpy as np
 import pandas as pd
-import yfinance as yf
 
 sys.path.insert(0, '/root/AlgrokQuant')
 from execution.mt5_client import MT5Client
@@ -78,16 +77,16 @@ STATE_FILE = '/root/AlgrokQuant/data/paper_trades/prop_firm_forward_test_state.j
 JOURNAL_FILE = '/root/AlgrokQuant/library/journal/PROP_FIRM_SPRINT_JOURNAL.md'
 VAULT_DB = '/root/AlgrokQuant/data/strategy_vault.db'
 
-from jev.libro_a_evaluator import ASSET_TO_MT5, ASSET_TO_YF, CRYPTO_ASSETS, MarketDataCache, evaluate_strategy_signal
+from jev.libro_a_evaluator import ASSET_TO_MT5, CRYPTO_ASSETS, MarketDataCache, evaluate_strategy_signal
 
 # Metadatos base por símbolo bróker (el catálogo de titulares reales se carga dinámicamente de strategy_vault.db)
 SYMBOL_EXEC_META = {
-    'SPX': {'broker_symbol': 'US500', 'ticker_yf': '^GSPC', 'spread_pts': 0.4},
-    'US500': {'broker_symbol': 'US500', 'ticker_yf': '^GSPC', 'spread_pts': 0.4},
-    'NDX': {'broker_symbol': 'USTEC', 'ticker_yf': '^NDX', 'spread_pts': 1.5},
-    'USTEC': {'broker_symbol': 'USTEC', 'ticker_yf': '^NDX', 'spread_pts': 1.5},
-    'EUR_USD': {'broker_symbol': 'EURUSD', 'ticker_yf': 'EURUSD=X', 'spread_pts': 0.00008},
-    'EURUSD': {'broker_symbol': 'EURUSD', 'ticker_yf': 'EURUSD=X', 'spread_pts': 0.00008},
+    'SPX': {'broker_symbol': 'US500', 'spread_pts': 0.4},
+    'US500': {'broker_symbol': 'US500', 'spread_pts': 0.4},
+    'NDX': {'broker_symbol': 'USTEC', 'spread_pts': 1.5},
+    'USTEC': {'broker_symbol': 'USTEC', 'spread_pts': 1.5},
+    'EUR_USD': {'broker_symbol': 'EURUSD', 'spread_pts': 0.00008},
+    'EURUSD': {'broker_symbol': 'EURUSD', 'spread_pts': 0.00008},
 }
 
 
@@ -108,7 +107,7 @@ def load_active_tradfi_portfolio() -> list:
         asset_u = str(d.get('asset') or '').upper()
         if asset_u in CRYPTO_ASSETS:
             continue
-        smeta = SYMBOL_EXEC_META.get(asset_u, {'broker_symbol': ASSET_TO_MT5.get(asset_u, asset_u), 'ticker_yf': ASSET_TO_YF.get(asset_u, asset_u), 'spread_pts': 0.5})
+        smeta = SYMBOL_EXEC_META.get(asset_u, {'broker_symbol': ASSET_TO_MT5.get(asset_u, asset_u), 'spread_pts': 0.5})
         d_mode = str(d.get('desk_mode') or 'CAPITAL_PROPIO').upper()
         branch = 'PROP_FIRM' if 'PROP' in d_mode else 'CAPITAL_PROPIO'
         try:
@@ -127,7 +126,6 @@ def load_active_tradfi_portfolio() -> list:
             'symbolic_trigger': d.get('symbolic_trigger') or '',
             'params': params,
             'broker_symbol': smeta['broker_symbol'],
-            'ticker_yf': smeta['ticker_yf'],
             'spread_pts': smeta['spread_pts'],
             'risk_pct': 0.005 if branch == 'PROP_FIRM' else 0.010,
         })
@@ -232,17 +230,20 @@ def calculate_dynamic_lots(cfg: dict, balance: float, entry_p: float, sl_p: floa
     return round(final_lots, 4)
 
 
-def fetch_latest_candles(ticker: str, interval: str = '1h', period: str = '60d') -> pd.DataFrame:
+def fetch_latest_candles(symbol: str, interval: str = '1h', count: int = 500) -> pd.DataFrame:
     try:
-        df = yf.download(ticker, period=period, interval=interval, progress=False)
-        if df.empty:
-            return df
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = df.columns.get_level_values(0)
-        df.columns = [c.lower() for c in df.columns]
-        return df.dropna()
+        res = mt5.get_rates(symbol, timeframe=interval, count=count)
+        bars = res.get('bars') or []
+        if not bars:
+            return pd.DataFrame()
+        df = pd.DataFrame([
+            {'t': int(b['t']), 'open': float(b['o']), 'high': float(b['h']), 'low': float(b['l']), 'close': float(b['c']), 'volume': float(b.get('v', 0.0))}
+            for b in bars
+        ])
+        df.index = pd.to_datetime(df.pop('t'), unit='s', utc=True)
+        return df.sort_index().dropna()
     except Exception as e:
-        print(f"Error descargando {ticker}: {e}")
+        print(f"Error descargando MT5 {symbol}: {e}")
         return pd.DataFrame()
 
 
@@ -424,6 +425,16 @@ def _run_cycle_locked():
     guardian_mult_by_id = {}
     guardian_light_by_id = {}
     if evaluate_forward_test_incubation_guardian is not None:
+        la_strats_map = {}
+        la_state_path = '/root/AlgrokQuant/data/paper_trades/libro_a_massive_state.json'
+        if os.path.exists(la_state_path):
+            try:
+                from jev.json_io import safe_read_json
+                la_obj = safe_read_json(la_state_path, default={}, retries=2, delay=0.03)
+                if isinstance(la_obj, dict):
+                    la_strats_map = la_obj.get('strategies') or {}
+            except Exception:
+                la_strats_map = {}
         for branch_key in ['prop_firm', 'capital_propio']:
             branch_obj = state.get(branch_key, {})
             active_strats = branch_obj.get('active_strategies', [])
@@ -437,7 +448,11 @@ def _run_cycle_locked():
                         for t in closed_all
                         if isinstance(t, dict) and t.get('strategy_id') == sid
                     ]
+                    la_s = la_strats_map.get(sid) or {}
+                    if not strat_pnls and la_s.get('closed_trades'):
+                        strat_pnls = [float(t.get('pnl_usd') or t.get('pnl') or 0.0) for t in la_s['closed_trades']]
                     curr_dd = float(strat.get('current_dd_pct') or branch_obj.get('current_eod_dd_pct') or 0.0)
+                    curr_dd = max(curr_dd, float(la_s.get('max_dd_pct') or 0.0))
                     g_res = evaluate_forward_test_incubation_guardian(strat, strat_pnls, curr_dd)
                     strat['incubation_guardian'] = g_res
                     t_light = str(g_res.get('traffic_light', 'GREEN'))

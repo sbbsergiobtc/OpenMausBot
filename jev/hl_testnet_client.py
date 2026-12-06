@@ -327,8 +327,9 @@ def open_testnet_market(
     risk_usd: float,
     sl_dist: float,
     tp_dist: Optional[float] = None,
+    prefer_maker: bool = True,
 ) -> Dict[str, Any]:
-    """Ejecuta una orden de mercado real en la subcuenta asignada en Hyperliquid Testnet con SL/TP nativos."""
+    """Ejecuta orden Maker Post-Only (Alo) con fallback Taker en Hyperliquid Testnet y SL/TP nativos."""
     try:
         info, _, addr = _get_clients()
         if not info or not addr:
@@ -366,11 +367,76 @@ def open_testnet_market(
         if sz < min_sz:
             sz = min_sz
 
-        resp = exchange.market_open(coin, is_buy, sz, slippage=0.02)
-        statuses = (((resp or {}).get("response") or {}).get("data") or {}).get("statuses") or []
-        filled = statuses[0].get("filled") if statuses and isinstance(statuses[0], dict) else None
+        execution_mode = "TAKER_FALLBACK"
+        filled = None
+        resp = None
+
+        if prefer_maker:
+            try:
+                l2 = info.l2_snapshot(coin) or {}
+                levels = l2.get("levels") or []
+                maker_px = None
+                if len(levels) >= 2 and levels[0] and levels[1]:
+                    best_bid = float(levels[0][0]["px"])
+                    best_ask = float(levels[1][0]["px"])
+                    raw_mpx = best_bid if is_buy else best_ask
+                    maker_px = _round_hl_px(raw_mpx, sz_dec)
+                if maker_px and maker_px > 0:
+                    m_resp = exchange.order(
+                        coin,
+                        is_buy,
+                        sz,
+                        maker_px,
+                        {"limit": {"tif": "Alo"}},
+                        reduce_only=False,
+                    )
+                    m_st = (((m_resp or {}).get("response") or {}).get("data") or {}).get("statuses") or []
+                    st0 = m_st[0] if m_st and isinstance(m_st[0], dict) else {}
+                    if st0.get("filled"):
+                        filled = st0["filled"]
+                        resp = m_resp
+                        execution_mode = "MAKER_POST_ONLY"
+                    elif st0.get("resting") and st0["resting"].get("oid") is not None:
+                        rest_oid = int(st0["resting"]["oid"])
+                        filled_maker = False
+                        for _ in range(5):
+                            time.sleep(0.5)
+                            try:
+                                open_ords = info.open_orders(target_addr) or []
+                                still_open = any(int(oo.get("oid", -1)) == rest_oid for oo in open_ords)
+                                if not still_open:
+                                    filled_maker = True
+                                    break
+                            except Exception:
+                                pass
+                        if filled_maker:
+                            fill_px = maker_px
+                            fill_sz = sz
+                            try:
+                                for fl in info.user_fills(target_addr) or []:
+                                    if int(fl.get("oid") or -1) == rest_oid:
+                                        fill_px = float(fl.get("px") or maker_px)
+                                        fill_sz = float(fl.get("sz") or sz)
+                                        break
+                            except Exception:
+                                pass
+                            filled = {"oid": rest_oid, "avgPx": fill_px, "totalSz": fill_sz}
+                            resp = m_resp
+                            execution_mode = "MAKER_POST_ONLY"
+                        else:
+                            try:
+                                exchange.cancel(coin, rest_oid)
+                            except Exception:
+                                pass
+            except Exception:
+                filled = None
+
         if not filled:
-            return {"ok": False, "error": str(resp), "raw": resp}
+            resp = exchange.market_open(coin, is_buy, sz, slippage=0.02)
+            statuses = (((resp or {}).get("response") or {}).get("data") or {}).get("statuses") or []
+            filled = statuses[0].get("filled") if statuses and isinstance(statuses[0], dict) else None
+            if not filled:
+                return {"ok": False, "error": str(resp), "raw": resp}
 
         avg_px = float(filled.get("avgPx") or mid_px)
         filled_sz = float(filled.get("totalSz") or sz)
@@ -400,13 +466,12 @@ def open_testnet_market(
             tp_raw = (avg_px + tp_dist) if is_buy else (avg_px - tp_dist)
             tp_px = _round_hl_px(tp_raw, sz_dec)
             if tp_px > 0:
-                tp_limit = _round_hl_px(tp_px * (0.98 if is_buy else 1.02), sz_dec)
                 tp_resp = exchange.order(
                     coin,
                     not is_buy,
                     filled_sz,
-                    tp_limit,
-                    {"trigger": {"triggerPx": tp_px, "isMarket": True, "tpsl": "tp"}},
+                    tp_px,
+                    {"trigger": {"triggerPx": tp_px, "isMarket": False, "tpsl": "tp"}},
                     reduce_only=True,
                 )
                 tp_st = (((tp_resp or {}).get("response") or {}).get("data") or {}).get("statuses") or []
@@ -427,6 +492,7 @@ def open_testnet_market(
             "subaccount_address": target_addr,
             "subaccount_equity": round(eq, 2),
             "routing_mode": routing_mode,
+            "execution_mode": execution_mode,
             "raw": resp,
         }
     except Exception as e:

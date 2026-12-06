@@ -9,7 +9,6 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
 import requests
-import yfinance as yf
 
 try:
     from numba import njit
@@ -19,22 +18,17 @@ except ImportError:
             return func
         return decorator
 
-ASSET_TO_YF = {
-    "SPX": "^GSPC",
-    "US500": "^GSPC",
-    "ES": "^GSPC",
-    "NDX": "^NDX",
-    "USTEC": "^NDX",
-    "NQ": "^NDX",
-    "EUR_USD": "EURUSD=X",
-    "EURUSD": "EURUSD=X",
-    "USD_JPY": "USDJPY=X",
-    "USDJPY": "USDJPY=X",
-    "DAX": "^GDAXI",
-    "DE40": "^GDAXI",
-    "BTC": "BTC-USD",
-    "ETH": "ETH-USD",
-    "SOL": "SOL-USD",
+ASSET_TO_PARQUET = {
+    "SPX": "SPX",
+    "US500": "SPX",
+    "ES": "SPX",
+    "NDX": "NDX",
+    "USTEC": "NDX",
+    "NQ": "NDX",
+    "EUR_USD": "EUR_USD",
+    "EURUSD": "EUR_USD",
+    "USD_JPY": "USD_JPY",
+    "USDJPY": "USD_JPY",
 }
 
 ASSET_TO_MT5 = {
@@ -136,7 +130,7 @@ def parse_timeframe_interval(timeframe_str: str) -> str:
 
 
 class MarketDataCache:
-    """Fetches and caches Hyperliquid L1 / Binance (solo Crypto) y yfinance (solo TradFi)."""
+    """Fetches and caches Hyperliquid L1 / Binance (solo Crypto) y MT5 Bridge + Parquet (solo TradFi)."""
 
     _HL_LOOKBACK_HOURS = {
         "1m": 12,
@@ -278,40 +272,89 @@ class MarketDataCache:
                 return df_bn
             return pd.DataFrame()  # Prohibido Yahoo Finance o MT5 para Cripto
 
-        yf_sym = ASSET_TO_YF.get(asset_up)
-        if not yf_sym:
-            return pd.DataFrame()
-
-        if interval == "5m":
-            yf_interval, period = "5m", "15d"
-        elif interval == "15m":
-            yf_interval, period = "15m", "30d"
-        elif interval == "30m":
-            yf_interval, period = "30m", "60d"
-        elif interval == "1d":
-            yf_interval, period = "1d", "2y"
-        else:
-            yf_interval, period = "1h", "180d"
-
-        key = (yf_sym, yf_interval)
+        mt5_sym = ASSET_TO_MT5.get(asset_up, asset_up)
+        pq_sym = ASSET_TO_PARQUET.get(asset_up, asset_up)
+        fetch_tf = interval if interval in ("5m", "15m", "30m", "1d") else "1h"
+        key = ("MT5_TRADFI", mt5_sym, fetch_tf)
         cached = self._get_cached(key, ttl_override)
         if cached is not None:
             return cached
 
+        df = pd.DataFrame()
+        # 1. Fuente primaria: IC Markets MT5 Bridge nativo (/rates)
         try:
-            df = yf.download(yf_sym, period=period, interval=yf_interval, progress=False, auto_adjust=True)
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = [c[0] for c in df.columns]
-            df = df.dropna(subset=["Open", "High", "Low", "Close"]).copy()
-            if df.index.tzinfo is None:
-                df.index = df.index.tz_localize("UTC")
-            else:
-                df.index = df.index.tz_convert("UTC")
-            self._set_cached(key, df)
-            return df
+            cnt = 1500 if fetch_tf in ("5m", "15m", "30m") else (500 if fetch_tf == "1d" else 2500)
+            resp = requests.get(
+                "http://127.0.0.1:8001/rates",
+                params={"symbol": mt5_sym, "timeframe": fetch_tf, "count": cnt},
+                timeout=12,
+            )
+            if resp.status_code == 200:
+                payload = resp.json() or {}
+                bars = payload.get("bars") or []
+                if isinstance(bars, list) and len(bars) >= 60:
+                    df_r = pd.DataFrame([
+                        {
+                            "t": int(b["t"]),
+                            "Open": float(b["o"]),
+                            "High": float(b["h"]),
+                            "Low": float(b["l"]),
+                            "Close": float(b["c"]),
+                            "Volume": float(b.get("v", 0.0)),
+                        }
+                        for b in bars
+                    ])
+                    df_r.index = pd.to_datetime(df_r.pop("t"), unit="s", utc=True)
+                    df = df_r.sort_index().dropna(subset=["Open", "High", "Low", "Close"])
         except Exception:
-            self._set_cached(key, pd.DataFrame())
-            return pd.DataFrame()
+            df = pd.DataFrame()
+
+        # 2. Respaldo institucional: Parquet local (MT5 / Hub 5m)
+        if len(df) < 60:
+            try:
+                if fetch_tf in ("5m", "15m", "30m"):
+                    hub_file = f"/root/traiding-hub/data/parquet/{pq_sym}/5m/year=2026/data.parquet"
+                    if os.path.exists(hub_file):
+                        df_p = pd.read_parquet(hub_file)
+                        if "timestamp" in df_p.columns:
+                            ts_col = pd.to_numeric(df_p["timestamp"], errors="coerce")
+                            unit = "ns" if ts_col.max() > 1e16 else "ms"
+                            df_p.index = pd.to_datetime(ts_col, unit=unit, utc=True)
+                        df_p = df_p.rename(columns={
+                            "open": "Open", "high": "High", "low": "Low", "close": "Close", "volume": "Volume"
+                        })
+                        cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df_p.columns]
+                        df_p = df_p[cols].sort_index().dropna(subset=["Open", "High", "Low", "Close"])
+                        if "Volume" not in df_p.columns:
+                            df_p["Volume"] = 0.0
+                        if fetch_tf in ("15m", "30m"):
+                            rule = "15min" if fetch_tf == "15m" else "30min"
+                            df_p = df_p.resample(rule).agg({
+                                "Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"
+                            }).dropna()
+                        df = df_p.tail(1500)
+                else:
+                    tf_tag = "1D" if fetch_tf == "1d" else "1h"
+                    pq_file = f"/root/AlgrokQuant/data/parquet_cache/{pq_sym}_{tf_tag}_2016_2026.parquet"
+                    if os.path.exists(pq_file):
+                        df_p = pd.read_parquet(pq_file).tail(2500)
+                        df_p = df_p.rename(columns={
+                            "open": "Open", "high": "High", "low": "Low", "close": "Close", "volume": "Volume"
+                        })
+                        if not isinstance(df_p.index, pd.DatetimeIndex):
+                            df_p.index = pd.to_datetime(df_p.index, utc=True)
+                        elif df_p.index.tzinfo is None:
+                            df_p.index = df_p.index.tz_localize("UTC")
+                        else:
+                            df_p.index = df_p.index.tz_convert("UTC")
+                        if "Volume" not in df_p.columns:
+                            df_p["Volume"] = 0.0
+                        df = df_p[["Open", "High", "Low", "Close", "Volume"]].sort_index().dropna(subset=["Open", "High", "Low", "Close"])
+            except Exception:
+                df = pd.DataFrame()
+
+        self._set_cached(key, df)
+        return df
 
 
 def _atr(df: pd.DataFrame, n: int = 14) -> pd.Series:

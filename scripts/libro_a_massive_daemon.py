@@ -115,6 +115,43 @@ def hl_get_l1_quote(asset, fallback_price):
     }
 
 
+_FUNDING_CACHE = {"ts": 0.0, "rates": {}}
+
+
+def hl_get_funding_rate(asset):
+    """Obtiene el funding rate horario real vigente en Hyperliquid L1 DEX (cache 5 min)."""
+    clean_asset = str(asset or "").upper().split("/")[0].replace("-PERP", "").strip()
+    now_t = time.time()
+    if (now_t - _FUNDING_CACHE["ts"]) < 300.0 and clean_asset in _FUNDING_CACHE["rates"]:
+        return _FUNDING_CACHE["rates"][clean_asset]
+    try:
+        r = requests.post(
+            "https://api.hyperliquid.xyz/info",
+            json={"type": "metaAndAssetCtxs"},
+            timeout=6,
+        )
+        if r.status_code == 200:
+            payload = r.json()
+            if isinstance(payload, list) and len(payload) >= 2:
+                universe = [u.get("name") for u in (payload[0].get("universe") or [])]
+                ctxs = payload[1] or []
+                rates = {}
+                for idx, name in enumerate(universe):
+                    if name and idx < len(ctxs):
+                        try:
+                            rates[str(name).upper()] = float(ctxs[idx].get("funding") or 0.0)
+                        except Exception:
+                            pass
+                if rates:
+                    _FUNDING_CACHE["ts"] = now_t
+                    _FUNDING_CACHE["rates"] = rates
+                    if clean_asset in rates:
+                        return rates[clean_asset]
+    except Exception:
+        pass
+    return _FUNDING_CACHE["rates"].get(clean_asset, 0.0000125)
+
+
 from jev.json_io import atomic_write_json as _atomic_write_json, safe_read_json as _safe_read_json
 
 
@@ -231,7 +268,17 @@ def _ensure_strat_entry(state, strat):
     return state["strategies"][sid]
 
 
-def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_usd=0.0, direct_testnet=False):
+def _record_closed_trade(
+    entry,
+    exit_price,
+    pnl_usd,
+    exit_reason,
+    now_iso,
+    fees_usd=0.0,
+    direct_testnet=False,
+    funding_usd=0.0,
+    ref_exit_price=None,
+):
     pos = entry["open_position"]
     if not pos:
         return
@@ -241,6 +288,7 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_
         raw_risk = strat_risk
         strat_pnl = round(float(pnl_usd), 2)
         strat_fee = round(float(fees_usd or 0.0), 2)
+        strat_funding = round(float(funding_usd or 0.0), 4)
     else:
         if base_eq > 5000.0:
             base_eq = STRAT_VIRTUAL_BASE
@@ -250,6 +298,23 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_
         scale = strat_risk / max(raw_risk, 1e-6)
         strat_pnl = round(float(pnl_usd) * scale, 2)
         strat_fee = round(float(fees_usd or 0.0) * scale, 2)
+        strat_funding = round(float(funding_usd or 0.0) * scale, 4)
+
+    sig_px = float(pos.get("signal_price") or pos["entry_price"])
+    en_px = float(pos["entry_price"])
+    ex_px = float(exit_price)
+    d_mult = 1.0 if str(pos.get("direction") or "BUY").upper() == "BUY" else -1.0
+    entry_slip_bps = round(((en_px - sig_px) / max(sig_px, 1e-9)) * 10000.0 * d_mult, 2)
+    er_u = str(exit_reason or "").upper()
+    if "SL" in er_u and "TP" not in er_u and pos.get("sl_price"):
+        ref_ex = float(pos["sl_price"])
+    elif "TP" in er_u and "SL" not in er_u and pos.get("tp_price"):
+        ref_ex = float(pos["tp_price"])
+    else:
+        ref_ex = float(ref_exit_price or ex_px)
+    exit_slip_bps = round(((ref_ex - ex_px) / max(ref_ex, 1e-9)) * 10000.0 * d_mult, 2)
+    sl_d = max(abs(en_px - float(pos.get("sl_price") or en_px)), 1e-9)
+    exit_slip_r = round(((ref_ex - ex_px) / sl_d) * d_mult, 3)
 
     entry["trades"] += 1
     entry["pnl_usd"] = round(float(entry.get("pnl_usd") or 0.0) + strat_pnl, 2)
@@ -293,6 +358,12 @@ def _record_closed_trade(entry, exit_price, pnl_usd, exit_reason, now_iso, fees_
         "exit_time": now_iso,
         "risk_usd": round(strat_risk, 2),
         "fees_usd": strat_fee,
+        "funding_usd": strat_funding,
+        "signal_price": round(sig_px, 6),
+        "entry_slippage_bps": entry_slip_bps,
+        "exit_slippage_bps": exit_slip_bps,
+        "exit_slippage_r": exit_slip_r,
+        "execution_mode": pos.get("execution_mode", "STANDARD"),
         "pnl_usd": strat_pnl,
         "pool_pnl_usd": round(float(pnl_usd), 2),
         "r_mult": round(float(pnl_usd) / max(raw_risk, 1e-6), 2),
@@ -511,7 +582,7 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
             asset,
             strat["timeframe"],
             use_testnet_feed=is_titular,
-            ttl_override=3.0 if is_titular else 30.0,
+            ttl_override=3.0 if is_titular else 8.0,
         )
         open_dir = pos.get("direction") if isinstance(pos, dict) else None
         sig_res = evaluate_strategy_signal(strat, df, open_direction=open_dir)
@@ -593,7 +664,7 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                     deals = hist.get("deals", [])
                     total_profit = sum(float(d.get("profit", 0.0)) + float(d.get("swap", 0.0)) + float(d.get("commission", 0.0)) for d in deals)
                     exit_px = float(deals[-1].get("price", sig_res.get("price", pos["entry_price"]))) if deals else pos["entry_price"]
-                    _record_closed_trade(entry, exit_px, total_profit, "MT5_SL_TP", now_iso)
+                    _record_closed_trade(entry, exit_px, total_profit, "MT5_SL_TP", now_iso, ref_exit_price=sig_res.get("price"))
                     closed_count += 1
                     print(f"  [CLOSED MT5] {sid} Ticket {tkt} | PnL: ${total_profit:.2f}")
                 elif mt5_online and sig == "EXIT":
@@ -603,11 +674,11 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                         deals = hist.get("deals", [])
                         total_profit = sum(float(d.get("profit", 0.0)) + float(d.get("swap", 0.0)) + float(d.get("commission", 0.0)) for d in deals)
                         exit_px = float(deals[-1].get("price", sig_res.get("price", pos["entry_price"]))) if deals else sig_res.get("price", pos["entry_price"])
-                        _record_closed_trade(entry, exit_px, total_profit, "SIGNAL_EXIT", now_iso)
+                        _record_closed_trade(entry, exit_px, total_profit, "SIGNAL_EXIT", now_iso, ref_exit_price=sig_res.get("price"))
                         closed_count += 1
                         print(f"  [EXIT MT5] {sid} Ticket {tkt} | PnL: ${total_profit:.2f}")
             elif is_crypto and is_titular:
-                # Reconciliación real con Hyperliquid Testnet (sin cierres simulados por yfinance)
+                # Reconciliación real con Hyperliquid Testnet (sin cierres simulados por feeds externos)
                 d_dir = pos["direction"]
                 if tn_state.get("connected") and asset not in hl_live_positions_by_coin:
                     close_fill = _find_latest_close_fill(tn_state, asset, pos.get("entry_time", ""))
@@ -670,6 +741,7 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                             now_iso,
                             fees_usd=fill_fee,
                             direct_testnet=True,
+                            ref_exit_price=sig_res.get("price"),
                         )
                         entry["last_close_epoch"] = time.time()
                         after_sub = next((s for s in (tn_after.get("subaccounts") or {}).values() if str(s.get("coin") or "").upper() == asset), {})
@@ -727,8 +799,26 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                     qty = float(pos.get("lots") or (trade_risk / max(r_dist, 1e-6)))
                     notional = qty * float(pos["entry_price"])
                     hl_taker_fee = round(max(notional * 0.0007, trade_risk * 0.04), 2)
-                    pnl_usd = (raw_r * trade_risk) - hl_taker_fee
-                    _record_closed_trade(entry, exit_px, pnl_usd, reason, now_iso, fees_usd=hl_taker_fee)
+                    try:
+                        en_dt = datetime.datetime.fromisoformat(str(pos["entry_time"]).replace("Z", "+00:00"))
+                        ex_dt = datetime.datetime.fromisoformat(str(now_iso).replace("Z", "+00:00"))
+                        hours_held = max(0.0, (ex_dt - en_dt).total_seconds() / 3600.0)
+                    except Exception:
+                        hours_held = 0.0
+                    f_rate_hr = hl_get_funding_rate(asset)
+                    f_sign = 1.0 if d_dir == "BUY" else -1.0
+                    funding_cost_usd = round(f_sign * notional * f_rate_hr * hours_held, 4)
+                    pnl_usd = (raw_r * trade_risk) - hl_taker_fee - funding_cost_usd
+                    _record_closed_trade(
+                        entry,
+                        exit_px,
+                        pnl_usd,
+                        reason,
+                        now_iso,
+                        fees_usd=hl_taker_fee,
+                        funding_usd=funding_cost_usd,
+                        ref_exit_price=sig_res.get("price"),
+                    )
                     if sig_res.get("bar_ts"):
                         entry["last_entry_bar_ts"] = f"{sig_res['bar_ts']}:{d_dir}"
                     last_ct = entry["closed_trades"][-1] if entry.get("closed_trades") else {}
@@ -803,6 +893,7 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                     })
                     if order_res.get("status") == "ok":
                         tkt = order_res.get("order") or order_res.get("deal")
+                        mt5_fill_px = float((order_res.get("result") or {}).get("price") or px)
                         strat_open_risk = round(float(entry.get("equity") or STRAT_VIRTUAL_BASE) * RISK_PCT, 2)
                         entry["open_position"] = {
                             "direction": sig,
@@ -812,7 +903,8 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                             "risk_usd": strat_open_risk,
                             "pool_risk_usd": tradfi_risk_usd,
                             "magic_number": magic,
-                            "entry_price": px,
+                            "signal_price": round(float(px), 6),
+                            "entry_price": round(mt5_fill_px, 6),
                             "sl_price": sl_p,
                             "tp_price": tp_p,
                             "entry_time": now_iso,
@@ -855,6 +947,8 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                             "lots": float(tn_open.get("total_sz") or 0.0),
                             "risk_usd": tn_risk_usd,
                             "magic_number": magic,
+                            "signal_price": round(float(px), 6),
+                            "execution_mode": tn_open.get("execution_mode", "TAKER_FALLBACK"),
                             "entry_price": round(exec_px, 6),
                             "sl_price": sl_p,
                             "tp_price": tp_p,
@@ -890,6 +984,8 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                     "pool_lots": qty,
                     "pool_risk_usd": crypto_risk_usd,
                     "magic_number": magic,
+                    "signal_price": round(float(px), 6),
+                    "execution_mode": "L1_QUOTED",
                     "entry_price": round(exec_px, 6),
                     "sl_price": sl_p,
                     "tp_price": tp_p,
@@ -904,6 +1000,35 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                 print(f"  [OPEN HL L1] {sid} (magic={magic}) -> {sig} {qty} {quote['coin']}-PERP @ {exec_px:.4f} (spread={quote['spread_bps']}bps) | SL={sl_p:.4f} TP={tp_p:.4f} | ID={hl_order_id}")
 
     if sync_disk or opened_count > 0 or closed_count > 0:
+        tracked = [
+            _tr
+            for _sd in (state.get("strategies") or {}).values()
+            for _tr in (_sd.get("closed_trades") or [])
+            if "entry_slippage_bps" in _tr or "exit_slippage_bps" in _tr
+        ]
+        by_v = {}
+        for _tr in tracked:
+            v = str(_tr.get("venue") or "UNKNOWN")
+            b = by_v.setdefault(v, {"trades": 0, "entry_bps_sum": 0.0, "exit_bps_sum": 0.0, "funding_usd_sum": 0.0})
+            b["trades"] += 1
+            b["entry_bps_sum"] += float(_tr.get("entry_slippage_bps") or 0.0)
+            b["exit_bps_sum"] += float(_tr.get("exit_slippage_bps") or 0.0)
+            b["funding_usd_sum"] += float(_tr.get("funding_usd") or 0.0)
+        for v, b in by_v.items():
+            n_v = max(1, b["trades"])
+            b["avg_entry_bps"] = round(b.pop("entry_bps_sum") / n_v, 2)
+            b["avg_exit_bps"] = round(b.pop("exit_bps_sum") / n_v, 2)
+            b["total_funding_usd"] = round(b.pop("funding_usd_sum"), 4)
+        n_tr_sl = len(tracked)
+        state["slippage_telemetry"] = {
+            "tracked_trades": n_tr_sl,
+            "avg_entry_slippage_bps": round(sum(float(t.get("entry_slippage_bps") or 0.0) for t in tracked) / max(1, n_tr_sl), 2) if n_tr_sl else 0.0,
+            "avg_exit_slippage_bps": round(sum(float(t.get("exit_slippage_bps") or 0.0) for t in tracked) / max(1, n_tr_sl), 2) if n_tr_sl else 0.0,
+            "avg_exit_slippage_r": round(sum(float(t.get("exit_slippage_r") or 0.0) for t in tracked) / max(1, n_tr_sl), 3) if n_tr_sl else 0.0,
+            "worst_exit_slippage_r": round(max((float(t.get("exit_slippage_r") or 0.0) for t in tracked), default=0.0), 3),
+            "total_funding_usd": round(sum(float(t.get("funding_usd") or 0.0) for t in tracked), 4),
+            "by_venue": by_v,
+        }
         _atomic_write_json(STATE_PATH, state)
 
         sync_dashboard_states(state)

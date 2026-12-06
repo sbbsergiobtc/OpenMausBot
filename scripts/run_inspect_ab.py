@@ -1,8 +1,9 @@
+import os
 import paramiko
 
 ssh = paramiko.SSHClient()
 ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-ssh.connect('169.58.230.132', username='root', password='4722ADwTjGA')
+ssh.connect('169.58.230.132', username='root', password=os.environ.get("VPS_ROOT_PASS", ""))
 
 vps_script = """
 import json

@@ -1,3 +1,4 @@
+import os
 import paramiko
 import json
 import sys
@@ -8,7 +9,7 @@ if hasattr(sys.stdout, "reconfigure"):
 VPS_IP = "169.58.230.132"
 VPS_PORT = 22
 VPS_USER = "root"
-VPS_PASS = "4722ADwTjGA"
+VPS_PASS = os.environ.get("VPS_ROOT_PASS", "")
 
 ssh = paramiko.SSHClient()
 ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())

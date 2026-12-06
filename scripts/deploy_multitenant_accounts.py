@@ -6,7 +6,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 VPS_HOST = '169.58.230.132'
 VPS_USER = 'root'
-VPS_PASS = '4722ADwTjGA'
+VPS_PASS = os.environ.get("VPS_ROOT_PASS", "")
 REMOTE_DIR = '/root/AlgrokQuant'
 LOCAL_BASE = r'C:\Users\Sergio\Documents\Antigravity\OpenMausBot'
 

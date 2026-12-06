@@ -48,3 +48,5 @@ VPS.txt
 PROGRESO OMB.txt
 __pycache__/
 *.pyc
+config/brokers.json
+.env
