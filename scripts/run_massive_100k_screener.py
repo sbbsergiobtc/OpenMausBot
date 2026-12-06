@@ -344,7 +344,49 @@ def load_tradfi_dataset(symbol: str, tf: str, prop_window_days: Optional[int] = 
     return df
 
 
-def build_param_grid(is_crypto: bool, is_prop: bool) -> List[Tuple[str, Dict[str, Any]]]:
+def _append_bb_rsi_grid(grid: List[Tuple[str, Dict[str, Any]]], is_fx: bool, lo_flag: bool) -> None:
+    """Añade BOLLINGER_RSI_REVERSION adaptada a FX (simétrica, sin EMA200 y con filtro ADX/sesión) o Índices/Cripto."""
+    if is_fx:
+        if lo_flag:
+            return
+        for bb_p in (14, 20, 24):
+            for std in (1.5, 2.0):
+                for rsi_l in (30.0, 35.0, 40.0):
+                    for adx_x in (0.0, 22.0, 25.0):
+                        for sess in (False, True):
+                            for sl_m, tp_m in [(1.5, 2.5), (2.0, 3.0), (2.0, 3.5)]:
+                                grid.append(("BOLLINGER_RSI_REVERSION", {
+                                    "bb_period": bb_p,
+                                    "std_dev": std,
+                                    "rsi_low": rsi_l,
+                                    "rsi_high": 100.0 - rsi_l,
+                                    "ema_trend": 0,
+                                    "adx_max": adx_x,
+                                    "session_only": sess,
+                                    "sl_atr_mult": sl_m,
+                                    "tp_atr_mult": tp_m,
+                                    "long_only": False,
+                                }))
+        return
+
+    for bb_p in (14, 20, 24, 30):
+        for std in (1.5, 2.0, 2.5):
+            for rsi_l in (25.0, 30.0, 35.0, 40.0):
+                for ema_t in (50, 100, 200):
+                    for sl_m, tp_m in [(1.5, 2.5), (2.0, 3.0), (2.0, 3.5)]:
+                        grid.append(("BOLLINGER_RSI_REVERSION", {
+                            "bb_period": bb_p,
+                            "std_dev": std,
+                            "rsi_low": rsi_l,
+                            "rsi_high": 100.0 - rsi_l,
+                            "ema_trend": ema_t,
+                            "sl_atr_mult": sl_m,
+                            "tp_atr_mult": tp_m,
+                            "long_only": lo_flag,
+                        }))
+
+
+def build_param_grid(is_crypto: bool, is_prop: bool, is_fx: bool = False) -> List[Tuple[str, Dict[str, Any]]]:
     """Construye el espacio paramétrico causal (~100k+ combinaciones totales) compartido con libro_a_evaluator.py."""
     grid: List[Tuple[str, Dict[str, Any]]] = []
 
@@ -391,15 +433,7 @@ def build_param_grid(is_crypto: bool, is_prop: bool) -> List[Tuple[str, Dict[str
                                 "st_period": st_p, "st_mult": st_m, "adx_min": adx_m,
                                 "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": lo_flag,
                             }))
-            for bb_p in (14, 20, 24, 30):
-                for std in (1.5, 2.0, 2.5):
-                    for rsi_l in (25.0, 30.0, 35.0, 40.0):
-                        for ema_t in (50, 100, 200):
-                            for sl_m, tp_m in [(1.5, 2.5), (2.0, 3.0), (2.0, 3.5)]:
-                                grid.append(("BOLLINGER_RSI_REVERSION", {
-                                    "bb_period": bb_p, "std_dev": std, "rsi_low": rsi_l, "rsi_high": 100.0 - rsi_l,
-                                    "ema_trend": ema_t, "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": lo_flag,
-                                }))
+            _append_bb_rsi_grid(grid, is_fx=is_fx, lo_flag=lo_flag)
             for kc_p in (14, 20, 30):
                 for kc_m in (1.2, 1.5, 2.0):
                     for rsi_l in (25.0, 30.0, 35.0):
@@ -483,16 +517,8 @@ def build_param_grid(is_crypto: bool, is_prop: bool) -> List[Tuple[str, Dict[str
                             "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": lo_flag,
                         }))
 
-    for bb_p in (14, 20, 24, 30):
-        for std in (1.5, 2.0, 2.5):
-            for rsi_l in (25.0, 30.0, 35.0, 40.0):
-                for ema_t in (50, 100, 200):
-                    for lo_flag in long_opts:
-                        for sl_m, tp_m in [(1.5, 2.5), (2.0, 3.0), (2.0, 3.5)]:
-                            grid.append(("BOLLINGER_RSI_REVERSION", {
-                                "bb_period": bb_p, "std_dev": std, "rsi_low": rsi_l, "rsi_high": 100.0 - rsi_l,
-                                "ema_trend": ema_t, "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": lo_flag,
-                            }))
+    for lo_flag in long_opts:
+        _append_bb_rsi_grid(grid, is_fx=is_fx, lo_flag=lo_flag)
 
     for kc_p in (14, 20, 30):
         for kc_m in (1.2, 1.5, 2.0):
@@ -547,7 +573,15 @@ def _format_symbolic_trigger(family: str, params: Dict[str, Any]) -> str:
         return f"Squeeze(BB {params.get('std_dev', 2.0)}s / KC {params.get('kc_mult', 1.5)}) · Mom({params.get('mom_period', 12)})"
     if family == "OPENING_RANGE":
         return f"OpeningRange(Rng>={params.get('range_mult', 1.2)}ATR · Body>={params.get('body_ratio_min', 0.5)})"
-    return f"BB({params.get('bb_period', 20)},{params.get('std_dev', 2.0)}) · RSI<{params.get('rsi_low', 35)}"
+    ema_t = int(params.get("ema_trend", 100) or 0)
+    parts = [f"BB({params.get('bb_period', 20)},{params.get('std_dev', 2.0)})", f"RSI<{params.get('rsi_low', 35)}"]
+    parts.append(f"EMA({ema_t})" if ema_t > 0 else "NoEMA")
+    adx_x = float(params.get("adx_max") or 0.0)
+    if adx_x > 0.0:
+        parts.append(f"ADX<{adx_x}")
+    if params.get("session_only"):
+        parts.append("Sess(7-17)")
+    return " · ".join(parts)
 
 
 FUTURES_DD_BY_ACCOUNT_USD = {
@@ -574,6 +608,7 @@ def evaluate_dataset_causal(
         return [], 0
 
     is_crypto = asset_name.upper() in CRYPTO_ASSETS
+    is_fx = asset_name.upper() in ("EUR_USD", "USD_JPY", "GBP_USD", "EURUSD", "USDJPY")
     is_prop = desk_mode.startswith("PROP_FIRM")
     is_futures = is_prop and ("FUTURES" in desk_mode)
     # Costes reales recolectados:
@@ -587,16 +622,19 @@ def evaluate_dataset_causal(
         max_allowed_dd = 18.0
         min_pf = 1.30
         min_trades = 20
+        min_tpy = 18.0
         risk_pct = 0.01
     elif is_futures:
         max_allowed_dd = get_futures_dd_limit(futures_account_size_usd)
         min_pf = 1.30
         min_trades = 15
+        min_tpy = 24.0
         risk_pct = 0.0065
     else:
         max_allowed_dd = 8.00
         min_pf = 1.30
         min_trades = 15
+        min_tpy = 24.0
         risk_pct = 0.01
 
     n_years = max((df.index[-1] - df.index[0]).total_seconds() / (365.25 * 86400.0), 0.1)
@@ -610,7 +648,7 @@ def evaluate_dataset_causal(
     low_arr = np.ascontiguousarray(df["Low"].values, dtype=np.float64)
     close_arr = np.ascontiguousarray(df["Close"].values, dtype=np.float64)
 
-    grid = build_param_grid(is_crypto=is_crypto, is_prop=is_prop)
+    grid = build_param_grid(is_crypto=is_crypto, is_prop=is_prop, is_fx=is_fx)
     # Cache de señales e indicadores compartidos por dataset para evitar recomputar
     sig_cache: Dict[str, Dict[str, Any]] = {}
     precomp: Dict[str, Any] = {}
@@ -644,7 +682,10 @@ def evaluate_dataset_causal(
         if pf <= min_pf:
             continue
 
-        tpy = max(1.0, float(n_tr) / n_years)
+        raw_tpy = float(n_tr) / n_years
+        if raw_tpy < min_tpy:
+            continue
+        tpy = max(1.0, raw_tpy)
         rets = trade_pnls / 1000.0
         sr = float((np.mean(rets) / (np.std(rets) + 1e-12)) * np.sqrt(max(tpy, 36.0))) if len(rets) > 1 else 0.0
 
@@ -881,8 +922,10 @@ def main():
     parser = argparse.ArgumentParser(description="Screener Causal Cero Look-Ahead")
     parser.add_argument("--cycle", type=str, default="MANUAL", help="0800, 1400, 2000 o MANUAL")
     parser.add_argument("--dry-run", action="store_true", help="Solo evalúa y muestra resultados sin desplegar")
+    parser.add_argument("--assets", type=str, default="", help="Lista separada por comas de activos (ej. EUR_USD)")
     args, _ = parser.parse_known_args()
 
+    asset_filter = {a.strip().upper() for a in args.assets.split(",") if a.strip()}
     cycle_tag = args.cycle.upper()
     today_tag = time.strftime("%Y%m%d", time.gmtime())
 
@@ -897,6 +940,8 @@ def main():
 
     # 1. Cripto 24/7 en sus temporalidades reales (15m, 1h, 4h)
     for sym in ["BTC", "ETH", "SOL"]:
+        if asset_filter and sym.upper() not in asset_filter:
+            continue
         for tf in ["15m", "1h", "4h"]:
             df = load_crypto_dataset(sym, tf)
             if df is not None:
@@ -907,6 +952,8 @@ def main():
 
     # 2. TradFi Capital Propio (1h, 2h, 4h)
     for sym in ["NDX", "SPX", "EUR_USD"]:
+        if asset_filter and sym.upper() not in asset_filter:
+            continue
         for tf in ["1h", "2h", "4h"]:
             df = load_tradfi_dataset(sym, tf, prop_window_days=None)
             if df is not None:
@@ -917,6 +964,8 @@ def main():
 
     # 3. Prop Firm Sprint (5m, 15m, 1h en NDX, SPX, EUR_USD sobre ventana reciente de 18M)
     for sym in ["NDX", "SPX", "EUR_USD"]:
+        if asset_filter and sym.upper() not in asset_filter:
+            continue
         tfs_prop = ["5m", "15m", "1h"] if sym in ("NDX", "SPX") else ["15m", "1h"]
         for tf in tfs_prop:
             df = load_tradfi_dataset(sym, tf, prop_window_days=540)

@@ -808,20 +808,58 @@ def compute_causal_signals(
             bb_std = float(p.get("std_dev") or 2.0)
             rsi_low = float(p.get("rsi_low") or 35.0)
             rsi_high = float(p.get("rsi_high") or 65.0)
-            ema_n = int(p.get("ema_trend") or p.get("slow_period") or 100)
+            if "ema_trend" in p:
+                ema_n = int(p["ema_trend"] or 0)
+            elif "slow_period" in p:
+                ema_n = int(p["slow_period"] or 0)
+            else:
+                ema_n = 100
+            adx_max = float(p.get("adx_max") or 0.0)
+            session_only = bool(p.get("session_only", False))
+
             sma = get_sma(bb_n)
             std = get_std(bb_n)
             lower_bb = sma - bb_std * std
             upper_bb = sma + bb_std * std
             rsi14 = get_rsi14()
-            ema_t = get_ema(ema_n)
-            buy_s = (close < lower_bb) & (rsi14 < rsi_low) & (close > ema_t)
+
+            buy_s = (close < lower_bb) & (rsi14 < rsi_low)
             if not long_only:
-                sell_s = (close > upper_bb) & (rsi14 > rsi_high) & (close < ema_t)
+                sell_s = (close > upper_bb) & (rsi14 > rsi_high)
+
+            if ema_n > 0:
+                ema_t = get_ema(ema_n)
+                buy_s = buy_s & (close > ema_t)
+                if not long_only:
+                    sell_s = sell_s & (close < ema_t)
+
+            if adx_max > 0.0:
+                adx_ok = get_adx14() < adx_max
+                buy_s = buy_s & adx_ok
+                if not long_only:
+                    sell_s = sell_s & adx_ok
+
+            if session_only and isinstance(df.index, pd.DatetimeIndex):
+                hrs = df.index.hour
+                sess_ok = (hrs >= 7) & (hrs <= 17)
+                buy_s = buy_s & sess_ok
+                if not long_only:
+                    sell_s = sell_s & sess_ok
+
             exit_l_s = close > sma
             exit_s_s = close < sma
-            reason_buy = f"BB({bb_n},{bb_std}) & RSI<{rsi_low} & >EMA({ema_n})"
-            reason_sell = f"UpperBB({bb_n},{bb_std}) & RSI>{rsi_high} & <EMA({ema_n})"
+            extra_tags = []
+            if adx_max > 0.0:
+                extra_tags.append(f"ADX<{adx_max}")
+            if session_only:
+                extra_tags.append("Sess(7-17)")
+            extra_suffix = (" & " + " & ".join(extra_tags)) if extra_tags else ""
+            if ema_n > 0:
+                reason_buy = f"BB({bb_n},{bb_std}) & RSI<{rsi_low} & >EMA({ema_n}){extra_suffix}"
+                reason_sell = f"UpperBB({bb_n},{bb_std}) & RSI>{rsi_high} & <EMA({ema_n}){extra_suffix}"
+            else:
+                reason_buy = f"BB({bb_n},{bb_std}) & RSI<{rsi_low} & NoEMA{extra_suffix}"
+                reason_sell = f"UpperBB({bb_n},{bb_std}) & RSI>{rsi_high} & NoEMA{extra_suffix}"
             reason_exit = f"Mean Reversion SMA({bb_n})"
 
     # 7. Legacy Opening Range (CAP-NDX-008/009/010)
