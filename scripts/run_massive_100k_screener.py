@@ -59,6 +59,8 @@ def simulate_causal_bar_by_bar(
     max_holding_bars: int = 96,
     latency_bars: int = 1,
     funding_rate_per_bar: float = 0.0,
+    min_sl_pct: float = 0.002,
+    min_tp_pct: float = 0.003,
 ) -> Tuple[int, int, float, float, float, float, float, np.ndarray]:
     """
     Simulador causal barra a barra (cero look-ahead):
@@ -99,8 +101,8 @@ def simulate_causal_bar_by_bar(
         if in_pos == 0 and pending_dir != 0 and i >= pending_bar:
             epx = open_p[i]
             cur_atr = pending_atr if (not np.isnan(pending_atr) and pending_atr > 0.0) else epx * 0.005
-            sl_dist = max(epx * 0.002, sl_atr_mult * cur_atr)
-            tp_dist = max(epx * 0.003, tp_atr_mult * cur_atr)
+            sl_dist = max(epx * min_sl_pct, sl_atr_mult * cur_atr)
+            tp_dist = max(epx * min_tp_pct, tp_atr_mult * cur_atr)
             if epx > 0.0 and running_eq > 50.0:
                 units = (running_eq * risk_pct) / sl_dist
                 max_units = (running_eq * max_leverage) / epx
@@ -386,8 +388,70 @@ def _append_bb_rsi_grid(grid: List[Tuple[str, Dict[str, Any]]], is_fx: bool, lo_
                         }))
 
 
+def _build_fx_grid() -> List[Tuple[str, Dict[str, Any]]]:
+    """Espacio paramétrico dedicado para Forex Majors (sesiones Asia/Londres/NY, simétrico, sin EMA200 ni ORB NYSE)."""
+    grid: List[Tuple[str, Dict[str, Any]]] = []
+    for entry_end in (9, 10, 11):
+        for rng_max in (2.5, 4.0, 6.0):
+            for buf_a in (0.0, 0.15):
+                for exit_hr in (16, 18, 20):
+                    for sl_m, tp_m in [(1.2, 2.0), (1.5, 2.5), (1.5, 3.0), (2.0, 3.5)]:
+                        grid.append(("FX_ASIAN_RANGE_BREAKOUT", {
+                            "entry_end_hour": entry_end, "range_atr_max": rng_max, "buf_atr": buf_a,
+                            "exit_hour": exit_hr, "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": False,
+                        }))
+    for entry_end in (10, 11):
+        for wick_r in (0.20, 0.35):
+            for exit_hr in (16, 18):
+                for sl_m, tp_m in [(1.2, 2.0), (1.5, 2.5), (2.0, 3.0)]:
+                    grid.append(("FX_LONDON_SWEEP_REVERSAL", {
+                        "entry_end_hour": entry_end, "min_wick_ratio": wick_r, "exit_hour": exit_hr,
+                        "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": False,
+                    }))
+    for fp, sp in [(8, 21), (12, 36), (20, 50)]:
+        for adx_m in (16.0, 20.0, 24.0):
+            for exit_hr in (19, 21):
+                for sl_m, tp_m in [(1.2, 2.0), (1.5, 2.5), (2.0, 3.5)]:
+                    grid.append(("FX_OVERLAP_PULLBACK", {
+                        "fast_period": fp, "slow_period": sp, "adx_min": adx_m, "exit_hour": exit_hr,
+                        "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": False,
+                    }))
+    _append_bb_rsi_grid(grid, is_fx=True, lo_flag=False)
+    for fp, sp in [(8, 21), (12, 36), (20, 50)]:
+        for std in (1.5, 2.0):
+            for adx_m in (0.0, 18.0, 22.0):
+                for sl_m, tp_m in [(1.5, 2.5), (2.0, 3.0), (2.0, 3.5)]:
+                    grid.append(("EMA_BB_PULLBACK", {
+                        "fast_period": fp, "slow_period": sp, "std_dev": std, "adx_min": adx_m,
+                        "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": False,
+                    }))
+    for dc in (15, 20, 30):
+        for ema_t in (50, 100):
+            for adx_m in (16.0, 20.0):
+                for sl_m, tp_m in [(1.5, 2.5), (2.0, 3.5)]:
+                    grid.append(("DONCHIAN_ADX_BREAKOUT", {
+                        "donchian_period": dc, "ema_trend": ema_t, "adx_min": adx_m,
+                        "vol_mult": 1.0, "entropy_max": 1.0,
+                        "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": False,
+                    }))
+    return grid
+
+
+def get_asset_physics(asset_name: str) -> Dict[str, Any]:
+    """Perfil físico de ejecución separado por clase de activo (CRYPTO / FX / INDEX)."""
+    a = str(asset_name or "").upper().strip()
+    if a in CRYPTO_ASSETS:
+        return {"asset_class": "CRYPTO", "max_leverage": 3.0, "min_sl_pct": 0.002, "min_tp_pct": 0.003}
+    if a in ("EUR_USD", "USD_JPY", "GBP_USD", "EURUSD", "USDJPY", "GBPUSD"):
+        return {"asset_class": "FX", "max_leverage": 20.0, "min_sl_pct": 0.0005, "min_tp_pct": 0.00075}
+    return {"asset_class": "INDEX", "max_leverage": 10.0, "min_sl_pct": 0.001, "min_tp_pct": 0.0015}
+
+
 def build_param_grid(is_crypto: bool, is_prop: bool, is_fx: bool = False) -> List[Tuple[str, Dict[str, Any]]]:
-    """Construye el espacio paramétrico causal (~100k+ combinaciones totales) compartido con libro_a_evaluator.py."""
+    """Construye el espacio paramétrico causal separado por clase de activo (Crypto / Index / FX)."""
+    if is_fx:
+        return _build_fx_grid()
+
     grid: List[Tuple[str, Dict[str, Any]]] = []
 
     if is_prop:
@@ -541,7 +605,7 @@ def build_param_grid(is_crypto: bool, is_prop: bool, is_fx: bool = False) -> Lis
                                 "sl_atr_mult": sl_m, "tp_atr_mult": tp_m, "long_only": lo_flag,
                             }))
 
-    if not is_crypto:
+    if (not is_crypto) and (not is_fx):
         for rng_m in (0.9, 1.2, 1.5):
             for b_min in (0.40, 0.50):
                 for u_ema in (True, False):
@@ -573,6 +637,12 @@ def _format_symbolic_trigger(family: str, params: Dict[str, Any]) -> str:
         return f"Squeeze(BB {params.get('std_dev', 2.0)}s / KC {params.get('kc_mult', 1.5)}) · Mom({params.get('mom_period', 12)})"
     if family == "OPENING_RANGE":
         return f"OpeningRange(Rng>={params.get('range_mult', 1.2)}ATR · Body>={params.get('body_ratio_min', 0.5)})"
+    if family == "FX_ASIAN_RANGE_BREAKOUT":
+        return f"FXAsianBreak(07-{int(params.get('entry_end_hour', 10)):02d}h · Rng<={params.get('range_atr_max', 4.0)}ATR · Buf={params.get('buf_atr', 0.0)})"
+    if family == "FX_LONDON_SWEEP_REVERSAL":
+        return f"FXLondonSweep(07-{int(params.get('entry_end_hour', 11)):02d}h · Wick>={float(params.get('min_wick_ratio', 0.25)):.2f})"
+    if family == "FX_OVERLAP_PULLBACK":
+        return f"FXOverlapPullback(EMA {params.get('fast_period', 12)}/{params.get('slow_period', 36)} · ADX>={params.get('adx_min', 18.0)})"
     ema_t = int(params.get("ema_trend", 100) or 0)
     parts = [f"BB({params.get('bb_period', 20)},{params.get('std_dev', 2.0)})", f"RSI<{params.get('rsi_low', 35)}"]
     parts.append(f"EMA({ema_t})" if ema_t > 0 else "NoEMA")
@@ -607,8 +677,9 @@ def evaluate_dataset_causal(
     if df is None or len(df) < 180:
         return [], 0
 
-    is_crypto = asset_name.upper() in CRYPTO_ASSETS
-    is_fx = asset_name.upper() in ("EUR_USD", "USD_JPY", "GBP_USD", "EURUSD", "USDJPY")
+    phys = get_asset_physics(asset_name)
+    is_crypto = phys["asset_class"] == "CRYPTO"
+    is_fx = phys["asset_class"] == "FX"
     is_prop = desk_mode.startswith("PROP_FIRM")
     is_futures = is_prop and ("FUTURES" in desk_mode)
     # Costes reales recolectados:
@@ -673,8 +744,9 @@ def evaluate_dataset_causal(
         n_tr, wins, tot_pnl_pct, max_dd, pf, _, first_tgt_bar, trade_pnls = simulate_causal_bar_by_bar(
             open_arr, high_arr, low_arr, close_arr, sig_data["atr"],
             sig_data["buy"], sig_data["sell"], sig_data["exit_long"], sig_data["exit_short"],
-            sl_m, tp_m, friction, risk_pct=risk_pct, max_leverage=3.0, max_holding_bars=360, latency_bars=1,
-            funding_rate_per_bar=funding_per_bar,
+            sl_m, tp_m, friction, risk_pct=risk_pct, max_leverage=phys["max_leverage"],
+            max_holding_bars=360, latency_bars=1, funding_rate_per_bar=funding_per_bar,
+            min_sl_pct=phys["min_sl_pct"], min_tp_pct=phys["min_tp_pct"],
         )
 
         if n_tr < min_trades or tot_pnl_pct <= 0.0 or max_dd <= 0.0 or max_dd > max_allowed_dd:
@@ -709,8 +781,9 @@ def evaluate_dataset_causal(
         s_tr, _, s_pnl, s_dd, s_pf, s_sr, _, _ = simulate_causal_bar_by_bar(
             open_arr, high_arr, low_arr, close_arr, sig_data["atr"],
             sig_data["buy"], sig_data["sell"], sig_data["exit_long"], sig_data["exit_short"],
-            sl_m, tp_m, friction * 2.0, risk_pct=risk_pct, max_leverage=3.0, max_holding_bars=360, latency_bars=2,
-            funding_rate_per_bar=funding_per_bar * 2.0,
+            sl_m, tp_m, friction * 2.0, risk_pct=risk_pct, max_leverage=phys["max_leverage"],
+            max_holding_bars=360, latency_bars=2, funding_rate_per_bar=funding_per_bar * 2.0,
+            min_sl_pct=phys["min_sl_pct"], min_tp_pct=phys["min_tp_pct"],
         )
         req_stressed_pf = 1.10 if desk_mode == "CAPITAL_PROPIO" else 1.15
         if s_tr < max(10, min_trades // 2) or s_pf < req_stressed_pf or s_pnl <= 0.0 or s_dd > (max_allowed_dd * 1.15):

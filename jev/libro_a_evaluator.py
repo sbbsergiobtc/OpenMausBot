@@ -909,6 +909,90 @@ def compute_causal_signals(
         sl_mult, tp_mult = 1.5, 2.5
         reason_buy = "London 08:00 Breakout"
 
+    # 10. FX_ASIAN_RANGE_BREAKOUT (Ruptura causal del rango asiático 00-06 UTC al abrir Londres)
+    elif "FX_ASIAN_RANGE_BREAKOUT" in fam_u:
+        if isinstance(df.index, pd.DatetimeIndex):
+            if "_fx_asia" not in pc:
+                day_k = df.index.normalize()
+                hrs_a = df.index.hour
+                asia_h = high.where(hrs_a < 7).groupby(day_k).cummax().groupby(day_k).ffill()
+                asia_l = low.where(hrs_a < 7).groupby(day_k).cummin().groupby(day_k).ffill()
+                pc["_fx_asia"] = (hrs_a, asia_h, asia_l)
+            hrs_a, asia_h, asia_l = pc["_fx_asia"]
+            entry_end = int(p.get("entry_end_hour") or 10)
+            rng_atr_max = float(p.get("range_atr_max") or 4.0)
+            buf_atr = float(p.get("buf_atr") or 0.0)
+            exit_hr = int(p.get("exit_hour") or 18)
+
+            asia_rng = asia_h - asia_l
+            valid_asia = asia_h.notna() & asia_l.notna() & (asia_rng > 0.0) & (asia_rng <= rng_atr_max * atr_s)
+            in_lon = (hrs_a >= 7) & (hrs_a <= entry_end)
+            buf = buf_atr * atr_s
+
+            buy_s = in_lon & valid_asia & (close > asia_h + buf) & (close.shift(1) <= asia_h + buf)
+            if not long_only:
+                sell_s = in_lon & valid_asia & (close < asia_l - buf) & (close.shift(1) >= asia_l - buf)
+            exit_l_s = hrs_a >= exit_hr
+            exit_s_s = hrs_a >= exit_hr
+            reason_buy = f"FX AsianBreak(07-{entry_end:02d}h · Rng<={rng_atr_max}ATR)"
+            reason_sell = f"FX AsianBreakShort(07-{entry_end:02d}h · Rng<={rng_atr_max}ATR)"
+            reason_exit = f"FX Session Exit {exit_hr:02d}h"
+
+    # 11. FX_LONDON_SWEEP_REVERSAL (Fakeout / barrido de liquidez del rango asiático)
+    elif "FX_LONDON_SWEEP_REVERSAL" in fam_u:
+        if isinstance(df.index, pd.DatetimeIndex):
+            if "_fx_asia" not in pc:
+                day_k = df.index.normalize()
+                hrs_a = df.index.hour
+                asia_h = high.where(hrs_a < 7).groupby(day_k).cummax().groupby(day_k).ffill()
+                asia_l = low.where(hrs_a < 7).groupby(day_k).cummin().groupby(day_k).ffill()
+                pc["_fx_asia"] = (hrs_a, asia_h, asia_l)
+            hrs_a, asia_h, asia_l = pc["_fx_asia"]
+            entry_end = int(p.get("entry_end_hour") or 11)
+            min_wick = float(p.get("min_wick_ratio") or 0.25)
+            exit_hr = int(p.get("exit_hour") or 17)
+
+            o_bar = df["Open"]
+            bar_rng = (high - low).clip(lower=1e-9)
+            asia_mid = 0.5 * (asia_h + asia_l)
+            valid_asia = asia_h.notna() & asia_l.notna() & ((asia_h - asia_l) > 0.0)
+            in_lon = (hrs_a >= 7) & (hrs_a <= entry_end)
+
+            low_wick = (np.minimum(o_bar, close) - low) / bar_rng
+            up_wick = (high - np.maximum(o_bar, close)) / bar_rng
+            buy_s = in_lon & valid_asia & (low < asia_l) & (close > asia_l) & (close > o_bar) & (low_wick >= min_wick)
+            if not long_only:
+                sell_s = in_lon & valid_asia & (high > asia_h) & (close < asia_h) & (close < o_bar) & (up_wick >= min_wick)
+            exit_l_s = (close >= asia_mid) | (hrs_a >= exit_hr)
+            exit_s_s = (close <= asia_mid) | (hrs_a >= exit_hr)
+            reason_buy = f"FX LondonSweepBull(07-{entry_end:02d}h · Wick>={min_wick:.0%})"
+            reason_sell = f"FX LondonSweepBear(07-{entry_end:02d}h · Wick>={min_wick:.0%})"
+            reason_exit = f"FX AsiaMid / Session {exit_hr:02d}h"
+
+    # 12. FX_OVERLAP_PULLBACK (Pullback tendencial en solape Londres-NY 12-16 UTC)
+    elif "FX_OVERLAP_PULLBACK" in fam_u:
+        if isinstance(df.index, pd.DatetimeIndex):
+            hrs_o = df.index.hour
+            fast_n = int(p.get("fast_period") or 12)
+            slow_n = int(p.get("slow_period") or 36)
+            adx_min = float(p.get("adx_min") or 18.0)
+            exit_hr = int(p.get("exit_hour") or 20)
+
+            ema_f = get_ema(fast_n)
+            ema_s = get_ema(slow_n)
+            adx14 = get_adx14()
+            o_bar = df["Open"]
+            in_ov = (hrs_o >= 12) & (hrs_o <= 16)
+
+            buy_s = in_ov & (ema_f > ema_s) & (adx14 >= adx_min) & (low <= ema_f) & (close > ema_f) & (close > o_bar)
+            if not long_only:
+                sell_s = in_ov & (ema_f < ema_s) & (adx14 >= adx_min) & (high >= ema_f) & (close < ema_f) & (close < o_bar)
+            exit_l_s = (ema_f < ema_s) | (hrs_o >= exit_hr)
+            exit_s_s = (ema_f > ema_s) | (hrs_o >= exit_hr)
+            reason_buy = f"FX OverlapPullbackBull(EMA {fast_n}/{slow_n} · ADX>={adx_min})"
+            reason_sell = f"FX OverlapPullbackBear(EMA {fast_n}/{slow_n} · ADX>={adx_min})"
+            reason_exit = f"FX EMA Cross / Exit {exit_hr:02d}h"
+
     else:
         mapped = False
 
