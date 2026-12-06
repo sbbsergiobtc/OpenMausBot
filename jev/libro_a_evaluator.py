@@ -123,15 +123,15 @@ def load_all_audited_strategies(
     return list(strategies.values())
 
 
-ALL_SUPPORTED_TIMEFRAMES = ("5m", "15m", "30m", "1h", "2h", "3h", "4h")
+ALL_SUPPORTED_TIMEFRAMES = ("5m", "15m", "30m", "1h", "2h", "3h", "4h", "12h", "1d")
 
 
 def parse_timeframe_interval(timeframe_str: str) -> str:
-    """Extrae cualquiera de las 7 temporalidades oficiales (5m..4h) respetando el orden."""
+    """Extrae la temporalidad exacta sin colisiones de subcadena (ej. 12h vs 2h, 1d vs 1h)."""
     tf_lower = str(timeframe_str or "1h").lower().strip()
-    for token in ("30m", "15m", "5m", "4h", "3h", "2h", "1h"):
-        if token in tf_lower:
-            return token
+    m = re.search(r"(?:^|[^0-9])(12h|30m|15m|5m|4h|3h|2h|1h|1d)(?:$|[^a-z])", tf_lower)
+    if m:
+        return m.group(1)
     return "1h"
 
 
@@ -282,12 +282,16 @@ class MarketDataCache:
         if not yf_sym:
             return pd.DataFrame()
 
-        if interval == "15m":
-            yf_interval, period = "15m", "30d"
-        elif interval == "5m":
+        if interval == "5m":
             yf_interval, period = "5m", "15d"
+        elif interval == "15m":
+            yf_interval, period = "15m", "30d"
+        elif interval == "30m":
+            yf_interval, period = "30m", "60d"
+        elif interval == "1d":
+            yf_interval, period = "1d", "2y"
         else:
-            yf_interval, period = "1h", "90d"
+            yf_interval, period = "1h", "180d"
 
         key = (yf_sym, yf_interval)
         cached = self._get_cached(key, ttl_override)

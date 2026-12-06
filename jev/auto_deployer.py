@@ -159,8 +159,8 @@ def auto_deploy_strategy(candidate: Dict[str, Any], audit_phase3: Dict[str, Any]
                                 old_s[k_meta] = v_meta
                 print(f"[INFO] Metadata de {cid} actualizada en {STATE_FILE} ({branch_key}).")
 
-            with open(STATE_FILE, "w", encoding="utf-8") as f:
-                json.dump(state_data, f, indent=2)
+            from jev.json_io import atomic_write_json
+            atomic_write_json(STATE_FILE, state_data, indent=2, ensure_ascii=False)
 
         except Exception as e:
             print(f"[ERROR] Error actualizando {STATE_FILE}: {e}")
@@ -287,8 +287,8 @@ def auto_deploy_strategy(candidate: Dict[str, Any], audit_phase3: Dict[str, Any]
                         trades.sort(key=lambda x: str(x.get('exit_time', '')))
                         hist_data['trades'] = trades
                         hist_data['total_trades'] = len(trades)
-                        with open(hist_file, 'w', encoding='utf-8') as f:
-                            json.dump(hist_data, f, indent=2, ensure_ascii=False)
+                        from jev.json_io import atomic_write_json
+                        atomic_write_json(hist_file, hist_data, indent=2, ensure_ascii=False)
                         print(f"[OK] Inyectados {len(new_trades_list)} trades causales en {hist_file} para {cid}.")
         except Exception as e:
             print(f"[WARN] No se pudieron inyectar trades causales para {cid}: {e}")

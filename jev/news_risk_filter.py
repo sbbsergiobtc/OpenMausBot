@@ -106,9 +106,8 @@ def fetch_and_cache_economic_calendar(force_refresh: bool = False) -> List[Dict[
         resp = requests.get(url, headers=headers, timeout=4)
         if resp.status_code == 200:
             events = resp.json()
-            CALENDAR_CACHE.parent.mkdir(parents=True, exist_ok=True)
-            with open(CALENDAR_CACHE, 'w', encoding='utf-8') as f:
-                json.dump(events, f, indent=2)
+            from jev.json_io import atomic_write_json
+            atomic_write_json(CALENDAR_CACHE, events, indent=2)
             _MEM_CALENDAR_CACHE = events
             _LAST_FETCH_TIME = now_t
             return events

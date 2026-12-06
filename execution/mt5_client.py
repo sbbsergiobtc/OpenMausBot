@@ -1,28 +1,40 @@
 """
 Institutional MetaTrader 5 Execution Client for AlgrokQuant
-Communicates with the headless Wine MT5 REST microservice on localhost:8001.
-Supports multi-desk dynamic routing (Capital Propio $1,000 & Prop Firm $50,000).
-Designed for 24/7 autonomous VPS execution.
+Interfaces with the headless MT5 Wine HTTP Bridge running on 127.0.0.1:8001
 """
 
 import logging
+import time
 from typing import Any, Dict, List, Optional
 import requests
 
-logger = logging.getLogger("MT5Client")
+logger = logging.getLogger("mt5_client")
 
 
 class MT5Client:
-    def __init__(self, base_url: str = "http://127.0.0.1:8001", timeout: float = 25.0):
+    """REST Client for the AlgrokQuant MetaTrader 5 Bridge."""
+
+    def __init__(self, base_url: str = "http://127.0.0.1:8001", timeout: float = 45.0):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
+    def _get_with_retry(self, path: str, params: Optional[Dict[str, Any]] = None) -> requests.Response:
+        last_exc = None
+        for attempt in range(2):
+            try:
+                return requests.get(f"{self.base_url}{path}", params=params or {}, timeout=self.timeout)
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+                last_exc = e
+                if attempt == 0:
+                    time.sleep(1.0)
+        raise last_exc
+
     def is_healthy(self) -> bool:
         try:
-            r = requests.get(f"{self.base_url}/health", timeout=self.timeout)
+            r = self._get_with_retry("/health")
             if r.status_code == 200 and r.json().get("status") == "ok":
                 return True
-            r2 = requests.get(f"{self.base_url}/accounts_summary", timeout=self.timeout)
+            r2 = self._get_with_retry("/accounts_summary")
             if r2.status_code == 200 and isinstance(r2.json(), dict) and any(
                 isinstance(v, dict) and v.get("login") for v in r2.json().values()
             ):
@@ -33,28 +45,28 @@ class MT5Client:
             return False
 
     def get_health(self) -> Dict[str, Any]:
-        r = requests.get(f"{self.base_url}/health", timeout=self.timeout)
+        r = self._get_with_retry("/health")
         r.raise_for_status()
         return r.json()
 
     def get_account_info(self, account: Optional[str] = None) -> Dict[str, Any]:
         params = {"account": account} if account else {}
-        r = requests.get(f"{self.base_url}/account", params=params, timeout=self.timeout)
+        r = self._get_with_retry("/account", params=params)
         r.raise_for_status()
         return r.json()
 
     def get_accounts_summary(self) -> Dict[str, Any]:
-        r = requests.get(f"{self.base_url}/accounts_summary", timeout=self.timeout)
+        r = self._get_with_retry("/accounts_summary")
         r.raise_for_status()
         return r.json()
 
     def get_symbol_info(self, symbol: str) -> Dict[str, Any]:
-        r = requests.get(f"{self.base_url}/symbol_info", params={"symbol": symbol}, timeout=self.timeout)
+        r = self._get_with_retry("/symbol_info", params={"symbol": symbol})
         r.raise_for_status()
         return r.json()
 
     def get_tick(self, symbol: str) -> Dict[str, Any]:
-        r = requests.get(f"{self.base_url}/tick", params={"symbol": symbol}, timeout=self.timeout)
+        r = self._get_with_retry("/tick", params={"symbol": symbol})
         r.raise_for_status()
         return r.json()
 
@@ -64,7 +76,7 @@ class MT5Client:
             params["symbol"] = symbol
         if account:
             params["account"] = account
-        r = requests.get(f"{self.base_url}/positions", params=params, timeout=self.timeout)
+        r = self._get_with_retry("/positions", params=params)
         r.raise_for_status()
         data = r.json()
         return data.get("positions", [])

@@ -401,14 +401,40 @@ def load_local_asset_dataframe(symbol: str) -> pd.DataFrame:
     return pd.DataFrame()
 
 
-def _infer_compatible_regimes(archetype: str, regime_gate: str = "ANY") -> List[str]:
+def _infer_compatible_regimes(
+    archetype: str,
+    regime_gate: str = "ANY",
+    params: Any = None,
+    asset: str = "",
+) -> List[str]:
     arch = str(archetype or "").upper()
     gate = str(regime_gate or "ANY").upper()
+    parsed_params = {}
+    if isinstance(params, dict):
+        parsed_params = params
+    elif isinstance(params, str) and params.strip():
+        try:
+            loaded = json.loads(params)
+            if isinstance(loaded, dict):
+                parsed_params = loaded
+        except Exception:
+            parsed_params = {}
+
+    is_crypto = str(asset or "").upper() in ("BTC", "ETH", "SOL")
+    long_only = bool(parsed_params.get("long_only", not is_crypto))
+
     if "TREND" in gate or "SUPERTREND" in arch or "DONCHIAN" in arch or "MOMENTUM" in arch or "BREAKOUT" in arch:
-        return ["TRENDING_BULLISH", "TRENDING_BEARISH"]
-    if "MEAN" in gate or "BOLLINGER" in arch or "VWAP" in arch or "RSI" in arch or "LINEAR" in arch:
-        return ["RANGING_LATERAL", "TRENDING_BULLISH"]
-    return ["TRENDING_BULLISH", "RANGING_LATERAL"]
+        base = ["TRENDING_BULLISH", "TRENDING_BEARISH"]
+    elif "MEAN" in gate or "BOLLINGER" in arch or "VWAP" in arch or "RSI" in arch or "LINEAR" in arch:
+        base = ["RANGING_LATERAL", "TRENDING_BULLISH"]
+    else:
+        base = ["TRENDING_BULLISH", "RANGING_LATERAL"]
+
+    if not long_only and "TRENDING_BEARISH" not in base:
+        base.append("TRENDING_BEARISH")
+    elif long_only and "TRENDING_BEARISH" in base:
+        base = [r for r in base if r != "TRENDING_BEARISH"]
+    return base
 
 
 def _simulate_live_shadow_triple_book(
@@ -445,10 +471,9 @@ def _simulate_live_shadow_triple_book(
     }, index=df_asset.index)
 
     interval = parse_timeframe_interval(strat.get("timeframe", "1h"))
-    if interval == "4h" and len(df_std) > 100:
-        df_std = df_std.resample("4h").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
-    elif interval == "2h" and len(df_std) > 100:
-        df_std = df_std.resample("2h").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+    _resample_map = {"2h": "2h", "3h": "3h", "4h": "4h", "12h": "12h", "1d": "1D"}
+    if interval in _resample_map and len(df_std) > 100:
+        df_std = df_std.resample(_resample_map[interval]).agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
 
     if len(df_std) < 55:
         return {
@@ -763,7 +788,7 @@ def _collect_unified_strategies(fw_state: Dict[str, Any]) -> Tuple[List[Dict[str
             "symbolic_trigger": vlt.get("symbolic_trigger") or "",
             "params": vlt.get("params") or "{}",
             "regime_gate": vlt.get("regime_gate") or "ANY",
-            "compatible_regimes": _infer_compatible_regimes(arch, vlt.get("regime_gate", "ANY")),
+            "compatible_regimes": _infer_compatible_regimes(arch, vlt.get("regime_gate", "ANY"), params=vlt.get("params"), asset=asset),
             "backtest_roi_total_pct": float(roi_bt),
             "roi_total_pct": float(roi_bt),
             "backtest_cagr_pct": float(cagr_bt) if cagr_bt is not None else None,
@@ -943,12 +968,97 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
                 "max_dd_pct": dd_la,
                 "trades_count": tr_la,
             }
-            q_mult_live = float(book_c.get("q_multiplier") or reg_info.get("lot_multiplier", 1.0) or 1.0)
-            pnl_b = round(pnl_la if is_active_in_orch else (pnl_la * 0.5 if pnl_la < 0 else 0.0), 2)
+            closed_list = la_entry.get("closed_trades") or []
+            raw_sum = sum(float(t.get("pnl_usd", 0.0) or 0.0) for t in closed_list)
+            pnl_scale = (pnl_la / raw_sum) if abs(raw_sum) > 1e-6 else 1.0
+
+            pnl_b = 0.0
+            pnl_c = 0.0
+            tr_b = 0
+            tr_c = 0
+            whipsaws_b = 0
+            eod_pnl_b: Dict[str, float] = {}
+            eod_pnl_c: Dict[str, float] = {}
+            last_q_mult = float(book_c.get("q_multiplier") or reg_info.get("lot_multiplier", 1.0) or 1.0)
+
+            for tr_item in closed_list:
+                tr_pnl = float(tr_item.get("pnl_usd", 0.0) or 0.0) * pnl_scale
+                entry_ts_raw = tr_item.get("entry_time") or tr_item.get("exit_time")
+                exit_ts_raw = tr_item.get("exit_time") or entry_ts_raw
+                exit_day = str(exit_ts_raw or "2026-01-01")[:10]
+
+                reg_t = None
+                if df_asset is not None and not df_asset.empty and entry_ts_raw:
+                    try:
+                        ets = pd.Timestamp(entry_ts_raw)
+                        if ets.tzinfo is None:
+                            ets = ets.tz_localize("UTC")
+                        else:
+                            ets = ets.tz_convert("UTC")
+                        df_slice = df_asset[df_asset.index <= ets]
+                        if len(df_slice) >= 30:
+                            reg_t = analyze_asset_regime(df_slice.iloc[-250:], sym)
+                    except Exception:
+                        reg_t = None
+
+                if reg_t is None:
+                    allowed_b = is_active_in_orch or (str(tr_item.get("direction") or "").upper() in ("BUY", "SELL") and "TRENDING_BEARISH" in compat)
+                    reg_id_10_t = int(reg_info.get("regime_id_10", 1))
+                    base_mult_t = 1.0
+                else:
+                    allowed_b = (reg_t["regime"] in compat) and (reg_t["regime"] != "HIGH_ENTROPY_CHAOS")
+                    reg_id_10_t = int(reg_t.get("regime_id_10", 1))
+                    base_mult_t = float(reg_t.get("lot_multiplier", 1.0))
+
+                if allowed_b:
+                    pnl_b += tr_pnl
+                    tr_b += 1
+                    eod_pnl_b[exit_day] = eod_pnl_b.get(exit_day, 0.0) + tr_pnl
+
+                    if query_q_learning_lot_multiplier is not None:
+                        try:
+                            q_dec = query_q_learning_lot_multiplier(
+                                regime_id_10=reg_id_10_t,
+                                archetype=arch,
+                                desk_mode=desk,
+                                current_dd_pct=0.0,
+                                default_multiplier=base_mult_t,
+                            )
+                            q_m = float(q_dec.get("q_lot_multiplier", base_mult_t))
+                        except Exception:
+                            q_m = base_mult_t
+                    else:
+                        q_m = base_mult_t
+
+                    if q_m > 0.0:
+                        q_m_clamped = max(0.25, min(1.25, q_m))
+                        last_q_mult = q_m_clamped
+                        tr_c_pnl = tr_pnl * q_m_clamped
+                        pnl_c += tr_c_pnl
+                        tr_c += 1
+                        eod_pnl_c[exit_day] = eod_pnl_c.get(exit_day, 0.0) + tr_c_pnl
+                    else:
+                        last_q_mult = 0.0
+                else:
+                    if tr_pnl < 0.0:
+                        whipsaws_b += 1
+
+            def _calc_eod_dd(daily_map: Dict[str, float]) -> float:
+                eq_cur = 1000.0
+                pk_cur = 1000.0
+                mdd = 0.0
+                for d_key in sorted(daily_map.keys()):
+                    eq_cur += daily_map[d_key]
+                    if eq_cur > pk_cur:
+                        pk_cur = eq_cur
+                    if pk_cur > 0:
+                        mdd = max(mdd, ((pk_cur - eq_cur) / pk_cur) * 100.0)
+                return round(mdd, 2)
+
+            pnl_b = round(pnl_b, 2)
             eq_b = round(1000.0 + pnl_b, 2)
             roi_b = round((pnl_b / 1000.0) * 100.0, 2)
-            dd_b = round(dd_la if is_active_in_orch else dd_la * 0.5, 2)
-            tr_b = tr_la if is_active_in_orch else max(0, tr_la // 2)
+            dd_b = _calc_eod_dd(eod_pnl_b)
             book_b = {
                 "initial_balance": 1000.0,
                 "equity_usd": eq_b,
@@ -957,13 +1067,13 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
                 "net_roi_pct": roi_b,
                 "max_dd_pct": dd_b,
                 "trades_count": tr_b,
-                "whipsaws_avoided": 0 if is_active_in_orch else max(1, int(la_entry.get("losses", 0))),
+                "whipsaws_avoided": whipsaws_b,
             }
-            q_scale = max(0.5, min(1.25, q_mult_live))
-            pnl_c = round(pnl_b * q_scale, 2)
+
+            pnl_c = round(pnl_c, 2)
             eq_c = round(1000.0 + pnl_c, 2)
             roi_c = round((pnl_c / 1000.0) * 100.0, 2)
-            dd_c = round(dd_b * q_scale, 2)
+            dd_c = _calc_eod_dd(eod_pnl_c)
             book_c = {
                 "initial_balance": 1000.0,
                 "equity_usd": eq_c,
@@ -971,8 +1081,8 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
                 "net_pnl_usd": pnl_c,
                 "net_roi_pct": roi_c,
                 "max_dd_pct": dd_c,
-                "trades_count": tr_b,
-                "q_multiplier": round(q_mult_live, 2),
+                "trades_count": tr_c,
+                "q_multiplier": round(last_q_mult, 2),
             }
         elif real_tr_list or abs(real_pnl_delta) > 0.001:
             q_mult_live = float(book_c.get("q_multiplier") or reg_info.get("lot_multiplier", 1.0) or 1.0)
@@ -1236,9 +1346,11 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
         "ab_equity_curve": ab_equity_curve,
     }
 
-    ORCHESTRATOR_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(ORCHESTRATOR_STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(result, f, indent=2, ensure_ascii=False)
+    try:
+        from .json_io import atomic_write_json
+    except ImportError:
+        from jev.json_io import atomic_write_json
+    atomic_write_json(ORCHESTRATOR_STATE_FILE, result, indent=2, ensure_ascii=False)
 
     fw_state.setdefault("capital_propio", {})["active_strategies"] = updated_cap_strats
     fw_state.setdefault("prop_firm", {})["active_strategies"] = updated_prop_strats
@@ -1246,8 +1358,7 @@ def run_parallel_orchestrator_evaluation(base_dir: Path = None) -> Dict[str, Any
     fw_state["regime_orchestrator_summary"] = summary_obj
     fw_state["market_regimes"] = regimes_by_asset
     fw_state["certified_16_strategies"] = strategy_comparisons
-    with open(FORWARD_STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(fw_state, f, indent=2, ensure_ascii=False)
+    atomic_write_json(FORWARD_STATE_FILE, fw_state, indent=2, ensure_ascii=False)
 
     return result
 

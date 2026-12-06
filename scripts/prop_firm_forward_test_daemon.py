@@ -398,17 +398,25 @@ def _run_cycle_locked():
         except Exception as me:
             print(f"  [WARN] Error actualizando MacroRiskStatus: {me}")
 
-    # 1b. Actualizar Orquestador Paralelo A/B (10 Sub-estados y multiplicadores de lotaje 1.25x..0.00x)
+    # 1b. Actualizar Orquestador Paralelo A/B (reutiliza estado si cron ya lo corrio hace <10 min)
     if run_parallel_orchestrator_evaluation is not None:
         try:
-            orch_res = run_parallel_orchestrator_evaluation()
+            orch_state_path = '/root/AlgrokQuant/data/paper_trades/regime_orchestrator_state.json'
+            orch_res = None
+            if os.path.exists(orch_state_path) and (time.time() - os.path.getmtime(orch_state_path)) < 600:
+                from jev.json_io import safe_read_json
+                cached_orch = safe_read_json(orch_state_path, default=None, retries=3, delay=0.05)
+                if isinstance(cached_orch, dict) and cached_orch.get('summary'):
+                    orch_res = cached_orch
+            if orch_res is None:
+                orch_res = run_parallel_orchestrator_evaluation()
             summary_obj = orch_res.get('summary', orch_res.get('ab_portfolio_summary', {}))
             val_add = summary_obj.get('orchestrator_value_add', {})
             state['regime_orchestrator_summary'] = summary_obj
             state['market_regimes'] = orch_res.get('regimes_by_asset', {})
             extra_roi = val_add.get('extra_roi_pct', summary_obj.get('orchestrator_alpha_roi_pct', 0.0))
             whipsaws = val_add.get('whipsaws_filtered', summary_obj.get('total_whipsaws_avoided', 0))
-            print(f"  [ORQUESTADOR PARALELO A/B] Alfa Neto: +{extra_roi}% | Whipsaws Evitados: {whipsaws}")
+            print(f"  [ORQUESTADOR PARALELO A/B] Alfa Neto: {extra_roi:+.2f}% | Whipsaws Evitados: {whipsaws}")
         except Exception as e:
             print(f"  [WARN] Error ejecutando Orquestador Paralelo A/B: {e}")
 
@@ -1003,12 +1011,12 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     if args.daemon:
-        print("[AlgrokQuant Compounding Daemon] Iniciando bucle 24/7...")
+        print("[AlgrokQuant Compounding Daemon] Iniciando bucle 24/7 (intervalo 15m)...")
         while True:
             try:
                 run_cycle()
             except Exception as e:
                 print(f"[ERROR] Excepcion en ciclo: {e}")
-            time.sleep(3600)
+            time.sleep(900)
     else:
         run_cycle()

@@ -50,7 +50,7 @@ def mt5_get(endpoint, params=None):
     last_err = "unknown error"
     for attempt in range(2):
         try:
-            r = requests.get(f"{MT5_URL}{endpoint}", params=params or {}, timeout=6)
+            r = requests.get(f"{MT5_URL}{endpoint}", params=params or {}, timeout=15)
             return r.json()
         except Exception as e:
             last_err = str(e)
@@ -115,19 +115,7 @@ def hl_get_l1_quote(asset, fallback_price):
     }
 
 
-def _atomic_write_json(path, data, indent=2):
-    import tempfile
-    parent = os.path.dirname(path) or "."
-    os.makedirs(parent, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=indent, ensure_ascii=False)
-        os.replace(tmp_path, path)
-    except Exception:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-        raise
+from jev.json_io import atomic_write_json as _atomic_write_json, safe_read_json as _safe_read_json
 
 
 def _append_hl_trade_history(trade_record):
@@ -384,8 +372,9 @@ def sync_dashboard_states(libro_a_state):
         if not os.path.exists(path):
             continue
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            data = _safe_read_json(path, default=None, retries=4, delay=0.05)
+            if not isinstance(data, dict):
+                continue
 
             changed = False
             for list_key in ("strategies_ab", "strategies_ab_comparison", "certified_16_strategies"):
@@ -470,8 +459,12 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
     except Exception as e:
         print(f"  [WARN] HL Testnet pre-reconciliation error: {e}")
 
-    # Check MT5 Bridge & 53149480 account
-    mt5_acc = mt5_get("/account", {"account": LIBRO_A_ACCOUNT})
+    # Check MT5 Bridge & 53149480 account (max_age=15 avoids thrashing login during forward_test sync)
+    has_open_tradfi = any(
+        isinstance(_sd.get("open_position"), dict) and str(_sd.get("asset") or "").upper() not in CRYPTO_ASSETS
+        for _sd in (state.get("strategies") or {}).values()
+    )
+    mt5_acc = mt5_get("/account", {"account": LIBRO_A_ACCOUNT, "max_age": 15})
     mt5_online = mt5_acc.get("status") == "ok"
     open_tickets = {}
     sym_info_cache = {}
@@ -479,9 +472,10 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
     if mt5_online:
         state["mt5_account_info"] = mt5_acc["account"]
         mt5_equity = float(mt5_acc["account"].get("equity") or mt5_acc["account"].get("balance") or INITIAL_POOL_EQUITY)
-        pos_res = mt5_get("/positions", {"account": LIBRO_A_ACCOUNT})
-        for p in pos_res.get("positions", []):
-            open_tickets[int(p["ticket"])] = p
+        if has_open_tradfi or sync_disk:
+            pos_res = mt5_get("/positions", {"account": LIBRO_A_ACCOUNT})
+            for p in pos_res.get("positions", []):
+                open_tickets[int(p["ticket"])] = p
         if not quiet:
             print(f"  [MT5 #{LIBRO_A_ACCOUNT}] Online | Balance: {mt5_acc['account'].get('balance')} | Equity: {mt5_equity} | Risk 0.1%: ${mt5_equity * RISK_PCT:,.2f} | Open Pos: {len(open_tickets)}")
     else:
@@ -928,6 +922,13 @@ def run_cycle(data_cache=None, sync_disk=True, quiet=False):
                 acc_data["open_positions"] = tn_state["open_positions_count"]
                 acc_data["realized_pnl"] = round(tn_state["balance"] - 1757.97, 2)
                 acc_data["allocated_capital"] = 1500.0
+                tn_closed = sum(
+                    1
+                    for _sd in (state.get("strategies") or {}).values()
+                    for _tr in (_sd.get("closed_trades") or [])
+                    if str(_tr.get("venue") or "").upper() == "HYPERLIQUID_TESTNET"
+                )
+                acc_data["total_trades"] = max(int(acc_data.get("total_trades") or 0), tn_closed)
                 acc_data["subaccounts"] = tn_state.get("subaccounts", {})
                 acc_data["address"] = tn_state["address"]
                 acc_data["exchange"] = "hyperliquid_testnet_live"

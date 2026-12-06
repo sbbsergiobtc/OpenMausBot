@@ -283,8 +283,8 @@ def get_testnet_state(max_age_sec: float = 10.0) -> Optional[Dict[str, Any]]:
                     "last_check_epoch": now,
                     "subaccounts": subs_raw,
                 }
-                with open(_SUBACCOUNTS_STATE_PATH, "w", encoding="utf-8") as f:
-                    json.dump(sub_state_payload, f, indent=2)
+                from jev.json_io import atomic_write_json
+                atomic_write_json(_SUBACCOUNTS_STATE_PATH, sub_state_payload, indent=2)
             except Exception:
                 pass
 
@@ -528,9 +528,8 @@ def ensure_testnet_subaccounts(
                 "last_check_epoch": time.time(),
                 "subaccounts": subs,
             }
-            os.makedirs(os.path.dirname(state_path), exist_ok=True)
-            with open(state_path, "w", encoding="utf-8") as f:
-                json.dump(res, f, indent=2)
+            from jev.json_io import atomic_write_json
+            atomic_write_json(state_path, res, indent=2)
             return res
 
         first_res = exchange.create_sub_account(names[0])
@@ -548,9 +547,8 @@ def ensure_testnet_subaccounts(
                 "last_check_epoch": time.time(),
                 "subaccounts": subs_after,
             }
-            os.makedirs(os.path.dirname(state_path), exist_ok=True)
-            with open(state_path, "w", encoding="utf-8") as f:
-                json.dump(res, f, indent=2)
+            from jev.json_io import atomic_write_json
+            atomic_write_json(state_path, res, indent=2)
             print(f"  [HL SUBACCOUNTS UNLOCKED] Subcuentas creadas: {[s.get('name') for s in subs_after]}")
             return res
 
@@ -565,9 +563,8 @@ def ensure_testnet_subaccounts(
             "required_volume_usd": 100000.0,
             "message": msg,
         }
-        os.makedirs(os.path.dirname(state_path), exist_ok=True)
-        with open(state_path, "w", encoding="utf-8") as f:
-            json.dump(res, f, indent=2)
+        from jev.json_io import atomic_write_json
+        atomic_write_json(state_path, res, indent=2)
         return res
     except Exception as e:
         return {"unlocked": False, "last_check_utc": now_iso, "error": str(e)}

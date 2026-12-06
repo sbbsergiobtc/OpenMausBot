@@ -532,9 +532,8 @@ def train_and_save_dual_q_policies(trigger_reason: str = "SCHEDULED_WEEKLY_OR_IN
         },
     }
 
-    Q_POLICY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(Q_POLICY_FILE, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
+    from jev.json_io import atomic_write_json
+    atomic_write_json(Q_POLICY_FILE, payload, indent=2, ensure_ascii=False)
 
     global _CACHED_POLICY_DATA, _CACHED_POLICY_MTIME
     _CACHED_POLICY_DATA = payload
@@ -653,8 +652,8 @@ def record_online_trade_experience(
         buffer.append(record)
         if len(buffer) > 1000:
             buffer = buffer[-1000:]
-        with open(Q_BUFFER_FILE, "w", encoding="utf-8") as f:
-            json.dump(buffer, f, indent=2, ensure_ascii=False)
+        from jev.json_io import atomic_write_json
+        atomic_write_json(Q_BUFFER_FILE, buffer, indent=2, ensure_ascii=False)
     except Exception as e:
         print(f"[WARN] Error registrando online trade experience: {e}")
 
@@ -720,8 +719,8 @@ def record_libro_c_telemetry(
         events.append(event)
         if len(events) > 200:
             events = events[-200:]
-        with open(LIBRO_C_TELEMETRY_FILE, "w", encoding="utf-8") as f:
-            json.dump(events, f, indent=2, ensure_ascii=False)
+        from jev.json_io import atomic_write_json
+        atomic_write_json(LIBRO_C_TELEMETRY_FILE, events, indent=2, ensure_ascii=False)
     except Exception as e:
         print(f"[WARN] Error registrando Libro C telemetry: {e}")
 

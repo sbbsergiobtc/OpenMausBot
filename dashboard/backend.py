@@ -46,6 +46,57 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from collections import deque as _deque
+
+_SCANNER_PATH_MARKERS = (
+    "/wp-", "/.env", "/.git", "/solr", "/jmx-console",
+    "/web-console", "/invoker", "/fog/", "/patroni", "error.log",
+)
+_SCANNER_EXTS = (".php", ".jsp", ".asp", ".aspx", ".cgi")
+_RATE_WINDOW_SEC = 60.0
+_RATE_MAX_REQ = 180
+_SCANNER_STRIKE_LIMIT = 15
+_BAN_DURATION_SEC = 600.0
+_IP_REQ_HIST: Dict[str, Any] = {}
+_IP_SCAN_STRIKES: Dict[str, Any] = {}
+_IP_BANNED_UNTIL: Dict[str, float] = {}
+
+
+@app.middleware("http")
+async def security_scanner_ratelimit_middleware(request: Request, call_next):
+    path_l = str(request.url.path or "").lower()
+    client_ip = (request.client.host if request.client else "") or ""
+    is_local = client_ip in ("127.0.0.1", "::1", "localhost")
+    now_t = time.time()
+
+    if not is_local:
+        ban_exp = _IP_BANNED_UNTIL.get(client_ip, 0.0)
+        if ban_exp > now_t:
+            return JSONResponse({"detail": "Too Many Requests (temporary block)"}, status_code=429)
+        elif client_ip in _IP_BANNED_UNTIL:
+            _IP_BANNED_UNTIL.pop(client_ip, None)
+
+    is_scanner = any(m in path_l for m in _SCANNER_PATH_MARKERS) or any(path_l.endswith(ext) for ext in _SCANNER_EXTS)
+    if is_scanner:
+        if not is_local and client_ip:
+            strikes = _IP_SCAN_STRIKES.setdefault(client_ip, _deque())
+            strikes.append(now_t)
+            while strikes and (now_t - strikes[0]) > _RATE_WINDOW_SEC:
+                strikes.popleft()
+            if len(strikes) >= _SCANNER_STRIKE_LIMIT:
+                _IP_BANNED_UNTIL[client_ip] = now_t + _BAN_DURATION_SEC
+        return JSONResponse({"detail": "Forbidden"}, status_code=403)
+
+    if not is_local and client_ip:
+        hist = _IP_REQ_HIST.setdefault(client_ip, _deque())
+        hist.append(now_t)
+        while hist and (now_t - hist[0]) > _RATE_WINDOW_SEC:
+            hist.popleft()
+        if len(hist) > _RATE_MAX_REQ:
+            return JSONResponse({"detail": "Rate limit exceeded"}, status_code=429)
+
+    return await call_next(request)
+
 DIAS_ES = {
     'Monday': 'Lunes',
     'Tuesday': 'Martes',
@@ -1971,21 +2022,96 @@ def compute_bifocal_metrics(df_subset, initial_balance=100000.0):
     }
 
 
-@app.get("/api/analytics")
+def _parse_trade_dt(ts_str: Any) -> Optional[datetime]:
+    """Parse timestamps formatted as YYYY-MM-DD HH:MM:SS or ISO-8601 (with T, Z, or offset)."""
+    raw = str(ts_str or "").strip()
+    if not raw:
+        return None
+    try:
+        iso_norm = raw.replace("Z", "+00:00") if raw.endswith("Z") else raw
+        dt = datetime.fromisoformat(iso_norm)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        return dt
+    except Exception:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw[:19], fmt).replace(tzinfo=timezone.utc)
+        except Exception:
+            continue
+    return None
 
+
+@app.get("/api/analytics")
 def get_analytics(filter: str = Query("ALL"), lens: str = Query("EVALUATION"), horizon: str = Query("12m")):
     """
     Calcula dinámicamente KPIs, Day & Time Edge, desglose año por año y curva de balance
     para la cuenta/estrategia seleccionada y el horizonte temporal especificado.
     """
     hist_file = BASE_DIR / 'data/paper_trades/full_trade_history.json'
+    libro_a_file = BASE_DIR / 'data/paper_trades/libro_a_massive_state.json'
     vault_db = BASE_DIR / 'data/strategy_vault.db'
 
     all_trades = []
+    seen_trade_keys = set()
     if hist_file.exists():
         try:
             with open(hist_file, 'r', encoding='utf-8') as f:
-                all_trades = json.load(f).get('trades', [])
+                loaded_tr = json.load(f).get('trades', [])
+                for t in loaded_tr:
+                    all_trades.append(t)
+                    seen_trade_keys.add((
+                        str(t.get('strategy_id') or ''),
+                        str(t.get('entry_time') or '')[:19],
+                        str(t.get('exit_time') or '')[:19],
+                        str(t.get('trade_id') or t.get('ticket') or ''),
+                    ))
+        except Exception:
+            pass
+
+    if libro_a_file.exists():
+        try:
+            with open(libro_a_file, 'r', encoding='utf-8') as f:
+                la_data = json.load(f)
+            for sid_la, sd_la in (la_data.get('strategies') or {}).items():
+                asset_la = str(sd_la.get('asset') or '')
+                for tr_la in (sd_la.get('closed_trades') or []):
+                    dt_en = _parse_trade_dt(tr_la.get('entry_time'))
+                    dt_ex = _parse_trade_dt(tr_la.get('exit_time') or tr_la.get('entry_time'))
+                    en_s = dt_en.strftime('%Y-%m-%d %H:%M:%S') if dt_en else str(tr_la.get('entry_time') or '')[:19].replace('T', ' ')
+                    ex_s = dt_ex.strftime('%Y-%m-%d %H:%M:%S') if dt_ex else str(tr_la.get('exit_time') or '')[:19].replace('T', ' ')
+                    tkt_la = str(tr_la.get('ticket') or '')
+                    key_la = (str(sid_la), en_s, ex_s, tkt_la)
+                    if key_la in seen_trade_keys:
+                        continue
+                    seen_trade_keys.add(key_la)
+                    dir_raw = str(tr_la.get('direction') or 'BUY').upper()
+                    dir_norm = 'LONG' if dir_raw in ('BUY', 'LONG') else 'SHORT'
+                    pnl_val = float(tr_la.get('pnl_usd', tr_la.get('pnl', 0.0)) or 0.0)
+                    all_trades.append({
+                        'trade_id': tkt_la or f"{sid_la}-{ex_s}",
+                        'strategy_id': str(sid_la),
+                        'strategy_name': f"{asset_la} {sd_la.get('timeframe', '')} (Libro A Live)".strip(),
+                        'asset': asset_la or str(tr_la.get('symbol') or '').replace('-PERP', ''),
+                        'direction': dir_norm,
+                        'entry_time': en_s,
+                        'exit_time': ex_s,
+                        'entry_price': float(tr_la.get('entry_price') or 0.0),
+                        'tp_price': float(tr_la.get('tp_price') or 0.0),
+                        'sl_price': float(tr_la.get('sl_price') or 0.0),
+                        'exit_price': float(tr_la.get('exit_price') or 0.0),
+                        'shares': float(tr_la.get('lots') or 0.0),
+                        'fees_usd': float(tr_la.get('fees_usd') or 0.0),
+                        'gross_pnl_usd': round(pnl_val + float(tr_la.get('fees_usd') or 0.0), 4),
+                        'net_pnl_usd': round(pnl_val, 4),
+                        'return_pct': round((pnl_val / 1000.0) * 100.0, 4),
+                        'exit_reason': str(tr_la.get('exit_reason') or 'LIVE_CLOSE'),
+                        'status': 'CLOSED',
+                        'source': 'LIBRO_A_MASSIVE',
+                    })
         except Exception:
             pass
 
@@ -2003,8 +2129,9 @@ def get_analytics(filter: str = Query("ALL"), lens: str = Query("EVALUATION"), h
         account_name = f"Consolidado Fondeo (Todas las Cuentas Prop Firm · {len(subset)} Trades)"
         initial_balance = 100000.0
         desk_mode = 'PROP_FIRM'
-    elif filter in ('ALL_CAP', 'CAP'):
+    elif filter in ('ALL_CAP', 'CAP', 'CAPITAL_PROPIO'):
         subset = [t for t in all_trades if str(t.get('strategy_id', '')).startswith('CAP') or str(t.get('strategy_id', '')).startswith('STRAT')]
+        subset.sort(key=lambda x: str(x.get('exit_time') or x.get('entry_time') or ''))
         account_name = f"Consolidado Capital Propio (Todas las Cuentas TradFi + DEX · {len(subset)} Trades)"
         initial_balance = 1000.0
         desk_mode = 'CAPITAL_PROPIO'
@@ -2208,8 +2335,8 @@ def get_analytics(filter: str = Query("ALL"), lens: str = Query("EVALUATION"), h
         clamped_pnls = [round(min(p, consistency_cap), 2) if p > 0 else p for p in raw_pnls]
         df['net_pnl_usd'] = clamped_pnls
 
-    df['entry_dt'] = pd.to_datetime(df['entry_time'].str.replace('T', ' '), utc=True, format='mixed')
-    df['exit_dt'] = pd.to_datetime(df['exit_time'].str.replace('T', ' '), utc=True, format='mixed')
+    df['entry_dt'] = pd.to_datetime(df['entry_time'].apply(lambda x: (_parse_trade_dt(x) or datetime.now(timezone.utc)).isoformat()), utc=True)
+    df['exit_dt'] = pd.to_datetime(df['exit_time'].apply(lambda x: (_parse_trade_dt(x) or datetime.now(timezone.utc)).isoformat()), utc=True)
     df['day_name'] = df['exit_dt'].dt.day_name()
     df['hour'] = df['exit_dt'].dt.hour
     df['date'] = df['exit_dt'].dt.date
@@ -5078,6 +5205,7 @@ def get_semantic_icons(icon: str = Query("fa-star"), context: str = Query("")):
     return _infer_semantic_icons_ai(icon, context)
 
 
+@app.get("/api/vault/strategies")
 @app.get("/api/strategy_vault")
 def get_strategy_vault_state():
     try:
